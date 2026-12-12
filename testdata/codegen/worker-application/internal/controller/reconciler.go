@@ -20,26 +20,34 @@ import (
 type Reconciler struct { client.Client; Scheme *runtime.Scheme }
 
 func (r *Reconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.Result, error) {
+	logger := ctrl.LoggerFrom(ctx).WithValues("resourceKind", "WorkerApplication", "resourceNamespace", request.Namespace, "resourceName", request.Name)
+	ctx = ctrl.LoggerInto(ctx, logger)
 	application := object()
 	if err := r.Get(ctx, request.NamespacedName, application); err != nil {
 		if errors.IsNotFound(err) { return ctrl.Result{}, nil }
-		return ctrl.Result{}, err
+		return ctrl.Result{}, fmt.Errorf("read primary resource: %w", err)
 	}
 	image, err := requiredString(application, "image")
-	if err != nil { return ctrl.Result{}, err }
+	if err != nil { return ctrl.Result{}, fmt.Errorf("resolve deployment image: %w", err) }
 	replicas, err := int32Value(application, "replicas", 1)
-	if err != nil { return ctrl.Result{}, err }
+	if err != nil { return ctrl.Result{}, fmt.Errorf("resolve deployment replicas: %w", err) }
 	labels := map[string]string{"kubiad.dev/instance": application.GetName(), "kubiad.dev/resource": "worker"}
 	deployment := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: application.GetName() + "-worker", Namespace: application.GetNamespace()}}
-	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, deployment, func() error {
+	var deploymentVersion string
+	deploymentOperation, err := controllerutil.CreateOrUpdate(ctx, r.Client, deployment, func() error {
+		deploymentVersion = deployment.ResourceVersion
 		deployment.Spec.Selector = &metav1.LabelSelector{MatchLabels: labels}
 		deployment.Spec.Replicas = &replicas
 		deployment.Spec.Template.ObjectMeta.Labels = labels
 		deployment.Spec.Template.Spec.Containers = []corev1.Container{{Name: "worker", Image: image, Ports: nil}}
 		return controllerutil.SetControllerReference(application, deployment, r.Scheme)
-	}); err != nil { return ctrl.Result{}, err }
-	if err := r.Get(ctx, client.ObjectKeyFromObject(deployment), deployment); err != nil { return ctrl.Result{}, err }
-	if err := r.updateStatus(ctx, application, deployment, replicas); err != nil { return ctrl.Result{}, err }
+	})
+	if err != nil { return ctrl.Result{}, fmt.Errorf("reconcile Deployment %s: %w", deployment.Name, err) }
+	if resourceChanged(deploymentOperation, deploymentVersion, deployment.ResourceVersion) {
+		logger.Info("Deployment reconciled", "deployment", deployment.Name, "operation", deploymentOperation, "desiredReplicas", replicas)
+	}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(deployment), deployment); err != nil { return ctrl.Result{}, fmt.Errorf("read Deployment %s observations: %w", deployment.Name, err) }
+	if err := r.updateStatus(ctx, application, deployment, replicas); err != nil { return ctrl.Result{}, fmt.Errorf("reconcile status: %w", err) }
 	return ctrl.Result{}, nil
 }
 
@@ -55,7 +63,14 @@ func (r *Reconciler) updateStatus(ctx context.Context, application *unstructured
 	for key, value := range status { updated[key] = value }
 	if found && reflect.DeepEqual(current, updated) { return nil }
 	if err := unstructured.SetNestedMap(application.Object, updated, "status"); err != nil { return err }
-	return r.Status().Update(ctx, application)
+	if err := r.Status().Update(ctx, application); err != nil { return fmt.Errorf("write status: %w", err) }
+	ctrl.LoggerFrom(ctx).Info("Status updated", "fields", len(status), "desiredReplicas", desiredReplicas, "readyReplicas", deployment.Status.ReadyReplicas)
+	return nil
+}
+
+// resourceChanged reports changes persisted by the API server
+func resourceChanged(operation controllerutil.OperationResult, before, after string) bool {
+	return operation == controllerutil.OperationResultCreated || (operation == controllerutil.OperationResultUpdated && before != after)
 }
 
 func (r *Reconciler) SetupWithManager(manager ctrl.Manager) error {

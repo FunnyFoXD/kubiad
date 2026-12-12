@@ -1,7 +1,7 @@
 package main
 
 import (
-	"fmt"
+	"flag"
 	"os"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -13,7 +13,11 @@ import (
 )
 
 func main() {
-	ctrl.SetLogger(zap.New())
+	options := zap.Options{}
+	options.BindFlags(flag.CommandLine)
+	flag.Parse()
+	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&options)))
+	ctrl.Log.WithName("setup").Info("Starting operator", "kind", "WebApplication", "apiVersion", "apps.kubiad.dev/v1alpha1")
 	scheme := runtime.NewScheme()
 	if err := clientgoscheme.AddToScheme(scheme); err != nil { fail(err) }
 	if err := appsv1.AddToScheme(scheme); err != nil { fail(err) }
@@ -26,6 +30,6 @@ func main() {
 }
 
 func fail(err error) {
-	fmt.Fprintln(os.Stderr, err)
+	ctrl.Log.WithName("setup").Error(err, "Operator stopped")
 	os.Exit(1)
 }

@@ -218,7 +218,7 @@ func lowerServices(resources []resourceDecl, spec map[string]ir.SpecField, deplo
 			return nil, problem(target.name.span, "service %q targets unknown deployment %q", resource.name.text, target.name.text)
 		}
 		if deployment.ContainerPort == nil {
-			return nil, problem(target.span, "service %q targets deployment without a container port", resource.name.text)
+			return nil, problemWithHint(target.span, "declare containerPort on the target deployment", "service %q targets deployment without a container port", resource.name.text)
 		}
 		port, exists := resource.properties["port"]
 		if !exists {
@@ -250,7 +250,7 @@ func lowerReconcile(section reconcileSection, spec map[string]ir.SpecField, stat
 		result.Rules = append(result.Rules, ir.ReconcileRule{Condition: condition, Assignments: assignments, Source: rule.span})
 	}
 	if len(section.rules) > 0 && section.otherwise == nil {
-		return ir.Reconcile{}, problem(section.rules[0].span, "reconcile with when blocks requires otherwise")
+		return ir.Reconcile{}, problemWithHint(section.rules[0].span, "add an otherwise block assigning every declared status field", "reconcile with when blocks requires otherwise")
 	}
 	if section.otherwise != nil {
 		assignments, err := lowerAssignments(section.otherwise.assignments, spec, status, deployments, section.otherwise.span)
@@ -297,7 +297,7 @@ func lowerAssignments(assignments []statusAssignment, spec map[string]ir.SpecFie
 			if block.File == "" {
 				block = status[name].Source
 			}
-			return nil, problem(block, "status field %q is not assigned on every reconcile path", name)
+			return nil, problemWithHint(block, "assign status."+name+" in every when and otherwise block", "status field %q is not assigned on every reconcile path", name)
 		}
 	}
 	return result, nil
@@ -324,10 +324,10 @@ func lowerDesired(value expression, expected ir.Type, spec map[string]ir.SpecFie
 		return ir.Expression{}, err
 	}
 	if result.Provenance != ir.Desired {
-		return ir.Expression{}, problem(value.span, "observed value cannot define desired state")
+		return ir.Expression{}, problemWithHint(value.span, "use a spec field or literal for the desired property; use observations in reconcile conditions or status assignments", "observed value cannot define desired state")
 	}
 	if result.Type != expected {
-		return ir.Expression{}, problem(value.span, "expression has type %q, want %q", result.Type, expected)
+		return ir.Expression{}, problemWithHint(value.span, "use a desired expression of type "+string(expected), "expression has type %q, want %q", result.Type, expected)
 	}
 	return result, nil
 }

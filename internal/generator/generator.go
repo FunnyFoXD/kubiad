@@ -3,8 +3,6 @@ package generator
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -28,6 +26,14 @@ func Generate(program ir.Program, destination string, options Options) error {
 	if options.Module == "" {
 		options.Module = "generated.kubiad.local/" + strings.ToLower(program.Operator.Name)
 	}
+	if err := validateModule(options.Module); err != nil {
+		return err
+	}
+	for _, part := range []string{program.API.Group, program.API.Version, program.API.Kind, program.API.Plural} {
+		if !safePathElement(part) {
+			return fmt.Errorf("invalid API identity component %q", part)
+		}
+	}
 	files := map[string]string{
 		"go.mod":                            fmt.Sprintf("module %s\n\ngo 1.26.1\n\nrequire (\n\tk8s.io/api v0.35.0\n\tk8s.io/apimachinery v0.35.0\n\tk8s.io/client-go v0.35.0\n\tsigs.k8s.io/controller-runtime v0.23.3\n)\n", options.Module),
 		"api/v1alpha1/types.go":             renderAPI(program),
@@ -47,16 +53,7 @@ func Generate(program ir.Program, destination string, options Options) error {
 		"config/samples/" + program.API.Group + "_" + program.API.Version + "_" + strings.ToLower(program.API.Kind) + ".yaml": renderSample(program),
 		"Dockerfile": renderDockerfile(),
 	}
-	for path, content := range files {
-		fullPath := filepath.Join(destination, path)
-		if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(fullPath, []byte(content), 0o644); err != nil {
-			return err
-		}
-	}
-	return nil
+	return writeProject(destination, files)
 }
 
 func renderAPI(program ir.Program) string {

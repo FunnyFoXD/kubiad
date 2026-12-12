@@ -1,9 +1,12 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 
 	"github.com/FunnyFoXD/kubiad/internal/generator"
 	"github.com/FunnyFoXD/kubiad/internal/ir"
@@ -11,76 +14,112 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 2 {
-		printUsage()
-		os.Exit(2)
-	}
-	if os.Args[1] == "check" {
-		runCheck(os.Args[2:])
-		return
-	}
-	if os.Args[1] == "build" {
-		runBuild(os.Args[2:])
-		return
-	}
-	program, ok := programForCommand(os.Args[1])
-	if !ok {
-		printUsage()
-		os.Exit(2)
-	}
-	flags := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
-	output := flags.String("output", "", "Generated project directory")
-	module := flags.String("module", "", "Generated Go module path")
-	_ = flags.Parse(os.Args[2:])
-	if *output == "" {
-		fmt.Fprintln(os.Stderr, "--output is required")
-		os.Exit(2)
-	}
-	if err := generator.Generate(program, *output, generator.Options{Module: *module}); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func runCheck(arguments []string) {
-	if len(arguments) != 1 {
-		fmt.Fprintln(os.Stderr, "usage: kubiad check <source.kbi>")
-		os.Exit(2)
-	}
-	if _, err := parser.ParseFile(arguments[0]); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	fmt.Printf("%s: valid\n", arguments[0])
-}
+const usage = `Usage: kubiad <command> [options]
 
-func runBuild(arguments []string) {
+Commands:
+  check <source.kbi>                 Validate source and IR
+  build <source.kbi> --output <dir> Generate a standalone operator
+  generate-web-application          Generate the reference web operator
+  generate-worker-application       Generate the reference worker operator
+  generate-scalable-web-application Generate the reference scalable operator
+
+Generation options: --output <new or empty directory> [--module <path>]
+Run kubiad <command> --help for command usage.`
+
+func run(arguments []string, stdout, stderr io.Writer) int {
 	if len(arguments) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: kubiad build <source.kbi> --output <directory> [--module <module-path>]")
-		os.Exit(2)
+		fmt.Fprintln(stderr, usage)
+		return 2
 	}
-	source := arguments[0]
-	flags := flag.NewFlagSet("build", flag.ExitOnError)
-	output := flags.String("output", "", "Generated project directory")
-	module := flags.String("module", "", "Generated Go module path")
-	_ = flags.Parse(arguments[1:])
-	if *output == "" {
-		fmt.Fprintln(os.Stderr, "--output is required")
-		os.Exit(2)
+	command, args := arguments[0], arguments[1:]
+	if command == "help" || command == "--help" || command == "-h" {
+		fmt.Fprintln(stdout, usage)
+		return 0
 	}
-	program, err := parser.ParseFile(source)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	program, reference := programForCommand(command)
+	if command != "check" && command != "build" && !reference {
+		fmt.Fprintf(stderr, "error: unknown command %q\n%s\n", command, usage)
+		return 2
 	}
-	if err := generator.Generate(program, *output, generator.Options{Module: *module}); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	commandUsage := "Usage: kubiad " + command
+	if !reference {
+		commandUsage += " <source.kbi>"
 	}
+	if command != "check" {
+		commandUsage += " --output <directory> [--module <module-path>]"
+	}
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+		fmt.Fprintln(stdout, commandUsage)
+		return 0
+	}
+	var source string
+	if !reference {
+		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+			fmt.Fprintln(stderr, "error: source file is required\n"+commandUsage)
+			return 2
+		}
+		source, args = args[0], args[1:]
+	}
+	if command == "check" {
+		if len(args) != 0 {
+			fmt.Fprintln(stderr, "error: unexpected arguments\n"+commandUsage)
+			return 2
+		}
+	} else {
+		flags := flag.NewFlagSet(command, flag.ContinueOnError)
+		flags.SetOutput(stderr)
+		flags.Usage = func() { fmt.Fprintln(stderr, commandUsage) }
+		output := flags.String("output", "", "Generated project directory")
+		module := flags.String("module", "", "Generated Go module path")
+		if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
+			return 0
+		} else if err != nil {
+			return 2
+		}
+		if flags.NArg() != 0 {
+			fmt.Fprintf(stderr, "error: unexpected argument %q\n%s\n", flags.Arg(0), commandUsage)
+			return 2
+		}
+		if strings.TrimSpace(*output) == "" {
+			fmt.Fprintln(stderr, "error: --output is required\n"+commandUsage)
+			return 2
+		}
+		if !reference {
+			var ok bool
+			program, ok = parseSource(source, stderr)
+			if !ok {
+				return 1
+			}
+		}
+		if err := generator.Generate(program, *output, generator.Options{Module: *module}); err != nil {
+			fmt.Fprintln(stderr, "error[generation]:", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "Generated %s in %s\n", program.API.Kind, *output)
+		return 0
+	}
+	if _, ok := parseSource(source, stderr); !ok {
+		return 1
+	}
+	fmt.Fprintf(stdout, "%s: valid\n", source)
+	return 0
 }
 
-func printUsage() {
-	fmt.Fprintln(os.Stderr, "usage: kubiad <check|build|generate-web-application|generate-worker-application|generate-scalable-web-application> ...")
+func parseSource(path string, stderr io.Writer) (ir.Program, bool) {
+	source, err := os.ReadFile(path)
+	if err != nil {
+		fmt.Fprintln(stderr, "error[input]:", err)
+		return ir.Program{}, false
+	}
+	program, err := parser.Parse(path, source)
+	if err != nil {
+		fmt.Fprintln(stderr, parser.FormatDiagnostic(err, source))
+		return ir.Program{}, false
+	}
+	return program, true
 }
 
 func programForCommand(command string) (ir.Program, bool) {
