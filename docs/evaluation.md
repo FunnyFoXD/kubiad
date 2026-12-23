@@ -65,7 +65,7 @@ nested events as a count of research cases.
 ## GitHub Actions
 
 `.github/workflows/evaluation.yml` runs on branch pushes, pull requests into
-dev, and manual dispatch. Three independent jobs use Ubuntu 24.04 and Go
+`dev` or `main`, and manual dispatch. Three independent jobs use Ubuntu 24.04 and Go
 1.26.1. The cluster job installs kind v0.31.0 and checksum-verifies kubectl
 v1.35.0; Kubernetes API assets and the default kind node use v1.35.0. Official
 checkout/setup/upload actions are fixed by commit SHA. The unit job also

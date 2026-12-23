@@ -20,6 +20,7 @@ func main() {
 const usage = `Usage: kubiad <command> [options]
 
 Commands:
+  version, --version                 Print the Kubiad version
   check <source.kbi>                 Validate source and IR
   build <source.kbi> --output <dir> Generate a standalone operator
   generate-web-application          Generate the reference web operator
@@ -37,6 +38,18 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 	command, args := arguments[0], arguments[1:]
 	if command == "help" || command == "--help" || command == "-h" {
 		fmt.Fprintln(stdout, usage)
+		return 0
+	}
+	if command == "version" || command == "--version" {
+		if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+			fmt.Fprintln(stdout, "Usage: kubiad version")
+			return 0
+		}
+		if len(args) != 0 {
+			fmt.Fprintln(stderr, "error: unexpected arguments\nUsage: kubiad version")
+			return 2
+		}
+		fmt.Fprintln(stdout, "kubiad", kubiadVersion())
 		return 0
 	}
 	program, reference := programForCommand(command)

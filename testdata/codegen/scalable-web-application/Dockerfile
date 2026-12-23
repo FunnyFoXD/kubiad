@@ -1,7 +1,9 @@
 FROM golang:1.26 AS builder
 WORKDIR /workspace
+COPY go.mod go.sum ./
+RUN go mod download
 COPY . .
-RUN go mod tidy && CGO_ENABLED=0 GOOS=linux go build -o /manager ./cmd
+RUN CGO_ENABLED=0 GOOS=linux go build -mod=readonly -trimpath -o /manager ./cmd
 
 FROM gcr.io/distroless/static:nonroot
 COPY --from=builder /manager /manager

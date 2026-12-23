@@ -40,8 +40,9 @@ func TestOperatorGoldensBuild(t *testing.T) {
 		t.Run(golden.name, func(t *testing.T) {
 			destination := t.TempDir()
 			copyTree(t, goldenDirectory(t, golden.directory), destination)
-			runGeneratedCommand(t, destination, "go", "mod", "tidy")
-			runGeneratedCommand(t, destination, "go", "build", "./...")
+			runGeneratedCommand(t, destination, "go", "build", "-mod=readonly", "./...")
+			runGeneratedCommand(t, destination, "go", "mod", "tidy", "-diff")
+			compareTrees(t, goldenDirectory(t, golden.directory), destination)
 		})
 	}
 }

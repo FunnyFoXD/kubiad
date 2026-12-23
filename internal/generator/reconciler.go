@@ -35,6 +35,7 @@ func renderReconciler(program ir.Program) (string, error) {
 		"\t\"fmt\"",
 		"\t\"math\"",
 		"\t\"reflect\"",
+		"",
 		"\tappsv1 \"k8s.io/api/apps/v1\"",
 		"\tcorev1 \"k8s.io/api/core/v1\"",
 		"\t\"k8s.io/apimachinery/pkg/api/errors\"",
@@ -55,13 +56,16 @@ func renderReconciler(program ir.Program) (string, error) {
 		"type Reconciler struct { client.Client; Scheme *runtime.Scheme }",
 		"",
 		"func (r *Reconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.Result, error) {",
-		fmt.Sprintf("\tlogger := ctrl.LoggerFrom(ctx).WithValues(\"resourceKind\", %q, \"resourceNamespace\", request.Namespace, \"resourceName\", request.Name)", program.API.Kind),
+		fmt.Sprintf(`	logger := ctrl.LoggerFrom(ctx).WithValues(
+		"resourceKind", %q, "resourceNamespace", request.Namespace, "resourceName", request.Name,
+	)`, program.API.Kind),
 		"\tctx = ctrl.LoggerInto(ctx, logger)",
 		"\tapplication := object()",
 		"\tif err := r.Get(ctx, request.NamespacedName, application); err != nil {",
 		"\t\tif errors.IsNotFound(err) { return ctrl.Result{}, nil }",
 		"\t\treturn ctrl.Result{}, fmt.Errorf(\"read primary resource: %w\", err)",
 		"\t}",
+		"",
 		fmt.Sprintf("\timage, err := %s", image),
 		"\tif err != nil { return ctrl.Result{}, fmt.Errorf(\"resolve deployment image: %w\", err) }",
 		fmt.Sprintf("\treplicas, err := %s", replicas),
@@ -96,15 +100,22 @@ func renderReconciler(program ir.Program) (string, error) {
 		)
 	}
 	lines = append(lines,
+		"",
 		fmt.Sprintf("\tlabels := map[string]string{\"kubiad.dev/instance\": application.GetName(), \"kubiad.dev/resource\": %q}", kubernetesNamePart(deployment.Name)),
-		fmt.Sprintf("\tdeployment := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: application.GetName() + %q, Namespace: application.GetNamespace()}}", "-"+kubernetesNamePart(deployment.Name)),
+		fmt.Sprintf(`	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: application.GetName() + %q, Namespace: application.GetNamespace()},
+	}`, "-"+kubernetesNamePart(deployment.Name)),
 		"\tvar deploymentVersion string",
 		"\tdeploymentOperation, err := controllerutil.CreateOrUpdate(ctx, r.Client, deployment, func() error {",
 		"\t\tdeploymentVersion = deployment.ResourceVersion",
 		"\t\tdeployment.Spec.Selector = &metav1.LabelSelector{MatchLabels: labels}",
 		"\t\tdeployment.Spec.Replicas = &replicas",
 		"\t\tdeployment.Spec.Template.ObjectMeta.Labels = labels",
-		fmt.Sprintf("\t\tdeployment.Spec.Template.Spec.Containers = []corev1.Container{{Name: %q, Image: image, Ports: %s}}", kubernetesNamePart(deployment.Name), containerPorts),
+		fmt.Sprintf(`		deployment.Spec.Template.Spec.Containers = []corev1.Container{{
+			Name: %q,
+			Image: image,
+			Ports: %s,
+		}}`, kubernetesNamePart(deployment.Name), containerPorts),
 		"\t\treturn controllerutil.SetControllerReference(application, deployment, r.Scheme)",
 		"\t})",
 		"\tif err != nil { return ctrl.Result{}, fmt.Errorf(\"reconcile Deployment %s: %w\", deployment.Name, err) }",
@@ -114,13 +125,20 @@ func renderReconciler(program ir.Program) (string, error) {
 	)
 	if hasService {
 		lines = append(lines,
-			fmt.Sprintf("\tservice := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: application.GetName() + %q, Namespace: application.GetNamespace()}}", "-"+kubernetesNamePart(service.Name)),
+			"",
+			fmt.Sprintf(`	service := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: application.GetName() + %q, Namespace: application.GetNamespace()},
+	}`, "-"+kubernetesNamePart(service.Name)),
 			"\tvar serviceVersion string",
 			"\tserviceOperation, err := controllerutil.CreateOrUpdate(ctx, r.Client, service, func() error {",
 			"\t\tserviceVersion = service.ResourceVersion",
 			"\t\tservice.Spec.Type = corev1.ServiceTypeClusterIP",
 			"\t\tservice.Spec.Selector = labels",
-			fmt.Sprintf("\t\tservice.Spec.Ports = []corev1.ServicePort{{Name: %q, Port: servicePort, TargetPort: intstr.FromInt32(serviceTargetPort)}}", kubernetesNamePart(service.Name)),
+			fmt.Sprintf(`		service.Spec.Ports = []corev1.ServicePort{{
+			Name: %q,
+			Port: servicePort,
+			TargetPort: intstr.FromInt32(serviceTargetPort),
+		}}`, kubernetesNamePart(service.Name)),
 			"\t\treturn controllerutil.SetControllerReference(application, service, r.Scheme)",
 			"\t})",
 			"\tif err != nil { return ctrl.Result{}, fmt.Errorf(\"reconcile Service %s: %w\", service.Name, err) }",
@@ -130,6 +148,7 @@ func renderReconciler(program ir.Program) (string, error) {
 		)
 	}
 	lines = append(lines,
+		"",
 		"\tif err := r.Get(ctx, client.ObjectKeyFromObject(deployment), deployment); err != nil { return ctrl.Result{}, fmt.Errorf(\"read Deployment %s observations: %w\", deployment.Name, err) }",
 		"\tif err := r.updateStatus(ctx, application, deployment, replicas); err != nil { return ctrl.Result{}, fmt.Errorf(\"reconcile status: %w\", err) }",
 		"\treturn ctrl.Result{}, nil",
@@ -173,7 +192,11 @@ func renderReconciler(program ir.Program) (string, error) {
 		"",
 		"func object() *unstructured.Unstructured {",
 		"\tresource := &unstructured.Unstructured{}",
-		fmt.Sprintf("\tresource.SetGroupVersionKind(schema.GroupVersionKind{Group: %q, Version: %q, Kind: %q})", program.API.Group, program.API.Version, program.API.Kind),
+		fmt.Sprintf(`	resource.SetGroupVersionKind(schema.GroupVersionKind{
+		Group: %q,
+		Version: %q,
+		Kind: %q,
+	})`, program.API.Group, program.API.Version, program.API.Kind),
 		"\treturn resource",
 		"}",
 	)

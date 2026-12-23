@@ -4,7 +4,7 @@ on:
   push:
     branches: ['**']
   pull_request:
-    branches: [dev]
+    branches: [dev, main]
   workflow_dispatch:
 
 permissions:
@@ -36,7 +36,9 @@ jobs:
         with:
           go-version: '1.26.1'
           cache: true
-          cache-dependency-path: benchmarks/kubebuilder/*/go.sum
+          cache-dependency-path: |
+            benchmarks/kubebuilder/*/go.sum
+            internal/generator/templates/go.sum
       - name: Validate workflow
         if: matrix.suite == 'unit'
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.11
