@@ -33,6 +33,15 @@ type lexer struct {
 
 func lex(file string, source []byte) ([]token, error) {
 	lexer := lexer{file: file, source: source, line: 1, column: 1}
+	if !utf8.Valid(source) {
+		for !lexer.eof() {
+			r, size := utf8.DecodeRune(source[lexer.offset:])
+			if r == utf8.RuneError && size == 1 {
+				return nil, problem(lexer.token(symbolToken, "", lexer.line, lexer.column).span, "source is not valid UTF-8")
+			}
+			lexer.advance()
+		}
+	}
 	var tokens []token
 	for {
 		if err := lexer.skipTrivia(); err != nil {
@@ -78,7 +87,8 @@ func lex(file string, source []byte) ([]token, error) {
 			lexer.advance()
 			tokens = append(tokens, lexer.token(symbolToken, string(character), startLine, startColumn))
 		default:
-			return nil, problem(lexer.token(symbolToken, "", startLine, startColumn).span, "unexpected character %q", character)
+			unexpected, _ := utf8.DecodeRune(source[lexer.offset:])
+			return nil, problem(lexer.token(symbolToken, "", startLine, startColumn).span, "unexpected character %q", unexpected)
 		}
 	}
 }
@@ -133,6 +143,9 @@ func (l *lexer) stringLiteral(startLine, startColumn int) (string, error) {
 	value, err := strconv.Unquote(string(l.source[start:l.offset]))
 	if err != nil {
 		return "", problem(l.token(stringToken, "", startLine, startColumn).span, "invalid string literal: %v", err)
+	}
+	if !utf8.ValidString(value) {
+		return "", problem(l.token(stringToken, "", startLine, startColumn).span, "string literal is not valid UTF-8")
 	}
 	return value, nil
 }
