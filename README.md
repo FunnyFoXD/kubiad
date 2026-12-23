@@ -91,6 +91,25 @@ exit with status 1 and point to line 20. The second should print `valid`.
 ./bin/kubiad check testdata/analysis/valid/P-01.kbi
 ```
 
+### Windows (PowerShell)
+
+If a [release](https://github.com/FunnyFoXD/kubiad/releases) includes
+Windows builds, choose the ZIP ending in `_windows_amd64.zip` for Intel
+or AMD x64 PCs, or `_windows_arm64.zip` for Windows on ARM. Extract
+`kubiad.exe` into `bin` in the repository root. To build it from source, run
+`go build -o .\bin\kubiad.exe ./cmd/kubiad`.
+
+Run these commands from the repository root. Use backslashes for Windows
+paths and forward slashes in the Go module name.
+
+```powershell
+.\bin\kubiad.exe version
+.\bin\kubiad.exe check .\examples\worker-application.kbi
+.\bin\kubiad.exe build .\examples\worker-application.kbi --output .\generated\worker --module example.test/worker
+```
+
+The generated Dockerfile still targets Linux containers.
+
 ## What the compiler checks
 
 ```mermaid
