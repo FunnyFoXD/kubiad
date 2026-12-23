@@ -102,7 +102,15 @@ func boolValue(application *unstructured.Unstructured, field string, fallback bo
 }
 
 func deploymentReady(deployment *appsv1.Deployment, desiredReplicas int32) (bool, error) {
-    phase, _ := EvaluateStatus(DeploymentStatus{Deleting: !deployment.DeletionTimestamp.IsZero(), Generation: deployment.Generation, ObservedGeneration: deployment.Status.ObservedGeneration, UpdatedReplicas: deployment.Status.UpdatedReplicas, Replicas: deployment.Status.Replicas, AvailableReplicas: deployment.Status.AvailableReplicas, ReadyReplicas: deployment.Status.ReadyReplicas}, desiredReplicas)
+    phase, _ := EvaluateStatus(DeploymentStatus{
+        Deleting: !deployment.DeletionTimestamp.IsZero(),
+        Generation: deployment.Generation,
+        ObservedGeneration: deployment.Status.ObservedGeneration,
+        UpdatedReplicas: deployment.Status.UpdatedReplicas,
+        Replicas: deployment.Status.Replicas,
+        AvailableReplicas: deployment.Status.AvailableReplicas,
+        ReadyReplicas: deployment.Status.ReadyReplicas,
+    }, desiredReplicas)
     return phase == "Ready", nil
 }`
 }

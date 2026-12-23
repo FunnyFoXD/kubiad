@@ -22,18 +22,10 @@ func TestGenerateOperatorCommands(t *testing.T) {
 			if output, err := command.CombinedOutput(); err != nil {
 				t.Fatalf("run CLI: %v\n%s", err, output)
 			}
-			tidy := exec.Command("go", "mod", "tidy")
-			tidy.Dir = destination
-			if output, err := tidy.CombinedOutput(); err != nil {
-				t.Fatalf("tidy generated project: %v\n%s", err, output)
-			}
-			build := exec.Command("go", "build", "./...")
+			build := exec.Command("go", "build", "-mod=readonly", "./...")
 			build.Dir = destination
 			if output, err := build.CombinedOutput(); err != nil {
 				t.Fatalf("build generated project: %v\n%s", err, output)
-			}
-			if _, err := filepath.Abs(destination); err != nil {
-				t.Fatalf("output path: %v", err)
 			}
 		})
 	}
@@ -53,12 +45,7 @@ func TestSourceCommands(t *testing.T) {
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build source: %v\n%s", err, output)
 	}
-	tidy := exec.Command("go", "mod", "tidy")
-	tidy.Dir = destination
-	if output, err := tidy.CombinedOutput(); err != nil {
-		t.Fatalf("tidy generated source operator: %v\n%s", err, output)
-	}
-	generated := exec.Command("go", "build", "./...")
+	generated := exec.Command("go", "build", "-mod=readonly", "./...")
 	generated.Dir = destination
 	if output, err := generated.CombinedOutput(); err != nil {
 		t.Fatalf("build generated source operator: %v\n%s", err, output)

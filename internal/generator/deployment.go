@@ -39,5 +39,5 @@ func renderNamespace() string {
 }
 
 func renderDockerfile() string {
-	return "FROM golang:1.26 AS builder\nWORKDIR /workspace\nCOPY . .\nRUN go mod tidy && CGO_ENABLED=0 GOOS=linux go build -o /manager ./cmd\n\nFROM gcr.io/distroless/static:nonroot\nCOPY --from=builder /manager /manager\nUSER 65532:65532\nENTRYPOINT [\"/manager\"]\n"
+	return "FROM golang:1.26 AS builder\nWORKDIR /workspace\nCOPY go.mod go.sum ./\nRUN go mod download\nCOPY . .\nRUN CGO_ENABLED=0 GOOS=linux go build -mod=readonly -trimpath -o /manager ./cmd\n\nFROM gcr.io/distroless/static:nonroot\nCOPY --from=builder /manager /manager\nUSER 65532:65532\nENTRYPOINT [\"/manager\"]\n"
 }

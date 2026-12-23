@@ -2,6 +2,7 @@
 package generator
 
 import (
+	_ "embed"
 	"fmt"
 	"strconv"
 	"strings"
@@ -9,9 +10,15 @@ import (
 	"github.com/FunnyFoXD/kubiad/internal/ir"
 )
 
+//go:embed templates/go.mod.tmpl
+var moduleTemplate string
+
+//go:embed templates/go.sum
+var moduleChecksums string
+
 type Options struct{ Module string }
 
-// Generate writes deterministic API, CRD, and RBAC artifacts
+// Generate writes a standalone operator project from validated IR
 func Generate(program ir.Program, destination string, options Options) error {
 	if err := program.Validate(); err != nil {
 		return fmt.Errorf("validate IR: %w", err)
@@ -35,7 +42,8 @@ func Generate(program ir.Program, destination string, options Options) error {
 		}
 	}
 	files := map[string]string{
-		"go.mod":                            fmt.Sprintf("module %s\n\ngo 1.26.1\n\nrequire (\n\tk8s.io/api v0.35.0\n\tk8s.io/apimachinery v0.35.0\n\tk8s.io/client-go v0.35.0\n\tsigs.k8s.io/controller-runtime v0.23.3\n)\n", options.Module),
+		"go.mod":                            strings.Replace(moduleTemplate, "{{module}}", options.Module, 1),
+		"go.sum":                            moduleChecksums,
 		"api/v1alpha1/types.go":             renderAPI(program),
 		"cmd/main.go":                       renderManager(program, options.Module),
 		"internal/controller/plan.go":       renderControllerPlan(program),
@@ -125,42 +133,75 @@ func renderCRD(program ir.Program) string {
 
 func renderControllerPlan(program ir.Program) string {
 	var output strings.Builder
-	fmt.Fprintln(&output, "package controller")
-	fmt.Fprintln(&output, "")
-	fmt.Fprintln(&output, "type ResourcePlan struct { ID string; Kind string; Name string }")
-	fmt.Fprintln(&output, "type AssignmentPlan struct { TargetField string; Expression string }")
-	fmt.Fprintln(&output, "type RulePlan struct { Condition string; Assignments []AssignmentPlan }")
-	fmt.Fprintln(&output, "type ReconcilePlan struct { Resources []ResourcePlan; Rules []RulePlan; Otherwise []AssignmentPlan }")
-	fmt.Fprintln(&output, "type DeploymentStatus struct { Deleting bool; Generation int64; ObservedGeneration int64; UpdatedReplicas int32; Replicas int32; AvailableReplicas int32; ReadyReplicas int32 }")
-	fmt.Fprintln(&output, "")
-	fmt.Fprintln(&output, "func EvaluateStatus(status DeploymentStatus, desiredReplicas int32) (string, int32) {")
-	fmt.Fprintln(&output, "if status.Deleting || status.ObservedGeneration < status.Generation || status.UpdatedReplicas != desiredReplicas || status.Replicas != desiredReplicas || status.AvailableReplicas != desiredReplicas { return \"Progressing\", status.ReadyReplicas }")
-	fmt.Fprintln(&output, "return \"Ready\", status.ReadyReplicas }")
-	fmt.Fprintln(&output, "")
-	fmt.Fprintln(&output, "func Plan() ReconcilePlan { return ReconcilePlan{")
-	fmt.Fprintln(&output, "Resources: []ResourcePlan{")
+	output.WriteString(`package controller
+
+type ResourcePlan struct {
+	ID string
+	Kind string
+	Name string
+}
+
+type AssignmentPlan struct {
+	TargetField string
+	Expression string
+}
+
+type RulePlan struct {
+	Condition string
+	Assignments []AssignmentPlan
+}
+
+type ReconcilePlan struct {
+	Resources []ResourcePlan
+	Rules []RulePlan
+	Otherwise []AssignmentPlan
+}
+
+type DeploymentStatus struct {
+	Deleting bool
+	Generation int64
+	ObservedGeneration int64
+	UpdatedReplicas int32
+	Replicas int32
+	AvailableReplicas int32
+	ReadyReplicas int32
+}
+
+func EvaluateStatus(status DeploymentStatus, desiredReplicas int32) (string, int32) {
+	if status.Deleting || status.ObservedGeneration < status.Generation ||
+		status.UpdatedReplicas != desiredReplicas || status.Replicas != desiredReplicas ||
+		status.AvailableReplicas != desiredReplicas {
+		return "Progressing", status.ReadyReplicas
+	}
+	return "Ready", status.ReadyReplicas
+}
+
+func Plan() ReconcilePlan {
+	return ReconcilePlan{
+		Resources: []ResourcePlan{
+`)
 	for _, deployment := range program.Deployments {
-		fmt.Fprintf(&output, "{ID: %q, Kind: %q, Name: %q},", deployment.ID, "Deployment", deployment.Name)
+		fmt.Fprintf(&output, "{ID: %q, Kind: %q, Name: %q},\n", deployment.ID, "Deployment", deployment.Name)
 	}
 	for _, service := range program.Services {
-		fmt.Fprintf(&output, "{ID: %q, Kind: %q, Name: %q},", service.ID, "Service", service.Name)
+		fmt.Fprintf(&output, "{ID: %q, Kind: %q, Name: %q},\n", service.ID, "Service", service.Name)
 	}
-	fmt.Fprintln(&output, "},")
-	fmt.Fprintln(&output, "Rules: []RulePlan{")
+	writeAssignments := func(assignments []ir.StatusAssignment) {
+		for _, assignment := range assignments {
+			fmt.Fprintf(&output, "{TargetField: %q, Expression: %q},\n", assignment.TargetFieldID, describeExpression(assignment.Value))
+		}
+	}
+	output.WriteString("},\nRules: []RulePlan{\n")
 	for _, rule := range program.Reconcile.Rules {
-		fmt.Fprintf(&output, "{Condition: %q, Assignments: []AssignmentPlan{", describeExpression(rule.Condition))
-		for _, assignment := range rule.Assignments {
-			fmt.Fprintf(&output, "{TargetField: %q, Expression: %q},", assignment.TargetFieldID, describeExpression(assignment.Value))
-		}
-		fmt.Fprintln(&output, "}},")
+		fmt.Fprintf(&output, "{\nCondition: %q,\nAssignments: []AssignmentPlan{\n", describeExpression(rule.Condition))
+		writeAssignments(rule.Assignments)
+		output.WriteString("},\n},\n")
 	}
-	fmt.Fprintln(&output, "}, Otherwise: []AssignmentPlan{")
+	output.WriteString("},\nOtherwise: []AssignmentPlan{\n")
 	if program.Reconcile.Otherwise != nil {
-		for _, assignment := range program.Reconcile.Otherwise.Assignments {
-			fmt.Fprintf(&output, "{TargetField: %q, Expression: %q},", assignment.TargetFieldID, describeExpression(assignment.Value))
-		}
+		writeAssignments(program.Reconcile.Otherwise.Assignments)
 	}
-	fmt.Fprintln(&output, "},} }")
+	output.WriteString("},\n}\n}\n")
 	return output.String()
 }
 

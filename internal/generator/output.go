@@ -2,6 +2,7 @@ package generator
 
 import (
 	"fmt"
+	"go/format"
 	"os"
 	"path"
 	"path/filepath"
@@ -43,6 +44,16 @@ func writeProject(destination string, files map[string]string) error {
 		paths = append(paths, name)
 	}
 	sort.Strings(paths)
+	for _, name := range paths {
+		if path.Ext(name) != ".go" {
+			continue
+		}
+		source, err := format.Source([]byte(files[name]))
+		if err != nil {
+			return fmt.Errorf("format %s: %w", name, err)
+		}
+		files[name] = string(source)
+	}
 	info, err := os.Lstat(destination)
 	if err == nil {
 		if !info.IsDir() {
