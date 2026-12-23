@@ -85,6 +85,17 @@ For changes to reconciliation or manifests, run the [API tests](integration-test
 and [cluster tests](kind-tests.md). The [evaluation guide](evaluation.md)
 describes the reports produced by GitHub Actions.
 
+## Check GitHub Actions
+
+The Ubuntu runner has ShellCheck installed. If you run actionlint without
+ShellCheck, it skips the shell scripts in the workflow. To check both YAML
+and shell commands locally, run the [actionlint image](https://github.com/rhysd/actionlint/blob/v1.7.11/Dockerfile)
+from the repository root.
+
+```sh
+docker run --rm --network=none -v "$PWD/.github/workflows:/workflows:ro" rhysd/actionlint:1.7.11 /workflows/evaluation.yml /workflows/cli-archives.yml
+```
+
 ## CLI archives
 
 The [CLI archives workflow](../.github/workflows/cli-archives.yml) builds
