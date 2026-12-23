@@ -71,7 +71,7 @@ func lex(file string, source []byte) ([]token, error) {
 				lexer.advance()
 			}
 			if lexer.offset-start != 2 {
-				return nil, problem(lexer.token(symbolToken, "", startLine, startColumn).span, "invalid range separator %q; expected %q", string(lexer.source[start:lexer.offset]), "..")
+				return nil, problemWithHint(lexer.token(symbolToken, "", startLine, startColumn).span, "write the range with exactly two dots, for example 0..10", "invalid range separator %q; expected %q", string(lexer.source[start:lexer.offset]), "..")
 			}
 			tokens = append(tokens, lexer.token(symbolToken, "..", startLine, startColumn))
 		case character == '{' || character == '}' || character == ':' || character == '=' || character == '.':

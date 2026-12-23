@@ -182,7 +182,7 @@ func (p *syntaxParser) parseFields(section string) ([]fieldDecl, error) {
 						return nil, err
 					}
 					if !p.atLiteral() {
-						return nil, problem(p.current().span, "default must be a compile-time literal")
+						return nil, problemWithHint(p.current().span, "use a literal matching the field type; defaults are evaluated before reconciliation", "default must be a compile-time literal")
 					}
 					value, err := p.parseLiteral()
 					if err != nil {
@@ -442,13 +442,17 @@ func (p *syntaxParser) blockProblem(block, item string) error {
 	if p.current().kind == endToken {
 		got = "end of file"
 	}
-	return problem(p.current().span, "expected %s or %q to close %s, got %s", item, "}", block, got)
+	return problemWithHint(p.current().span, "check for a missing closing brace before the highlighted token", "expected %s or %q to close %s, got %s", item, "}", block, got)
 }
 
 func (p *syntaxParser) expectSymbol(symbol string) (token, error) {
 	value := p.current()
 	if !p.atSymbol(symbol) {
-		return token{}, problem(value.span, "expected %q", symbol)
+		hint := fmt.Sprintf("check whether %q is missing before this token", symbol)
+		if value.kind == endToken {
+			hint = fmt.Sprintf("insert %q before the end of the file", symbol)
+		}
+		return token{}, problemWithHint(value.span, hint, "expected %q", symbol)
 	}
 	p.advance()
 	return value, nil

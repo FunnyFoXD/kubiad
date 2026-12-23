@@ -40,6 +40,11 @@ func TestCorpusSourceCommands(t *testing.T) {
 					if stdout.Len() != 0 || !strings.HasPrefix(stderr.String(), source+":") || !strings.HasSuffix(stderr.String(), "\n") {
 						t.Fatalf("unexpected diagnostic output: stdout %q, stderr %q", stdout.String(), stderr.String())
 					}
+					for _, fragment := range []string{"error[", " | ", "^", "help:"} {
+						if !strings.Contains(stderr.String(), fragment) {
+							t.Fatalf("missing %q in %s", fragment, stderr.String())
+						}
+					}
 					if _, err := os.Stat(destination); !os.IsNotExist(err) {
 						t.Fatalf("invalid source created output directory: %v", err)
 					}
