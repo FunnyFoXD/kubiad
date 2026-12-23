@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/FunnyFoXD/kubiad/internal/naming"
 )
 
 // TestGeneratedKind exercises the source CLI and deployed operators with real Pods
@@ -86,7 +88,7 @@ func (e *kindEnvironment) exercise(golden operatorGolden, image string) {
 	resource := program.API.Plural + "." + program.API.Group
 	name := "smoke"
 	namespace := "kubiad-smoke"
-	deployment := name + "-" + kubernetesNamePart(program.Deployments[0].Name)
+	deployment := name + "-" + naming.KubernetesPart(program.Deployments[0].Name)
 	e.kubectl(nil, "create", "namespace", namespace)
 	spec := map[string]any{"image": image}
 	if golden.name == "ScalableWebApplication" {
@@ -117,7 +119,7 @@ func (e *kindEnvironment) exercise(golden operatorGolden, image string) {
 	t.Log("real Deployment scale-to-zero and zero-to-three passed")
 	var service string
 	if len(program.Services) != 0 {
-		service = name + "-" + kubernetesNamePart(program.Services[0].Name)
+		service = name + "-" + naming.KubernetesPart(program.Services[0].Name)
 		e.kubectl(nil, "-n", namespace, "run", "service-probe", "--image="+image, "--image-pull-policy=Never", "--restart=Never", "--command", "--", "/workload", "--check", "http://"+service+":8080")
 		e.kubectl(nil, "-n", namespace, "wait", "--for=jsonpath={.status.phase}=Succeeded", "pod/service-probe", "--timeout=60s")
 		if logs := e.kubectl(nil, "-n", namespace, "logs", "service-probe"); !strings.Contains(logs, "kubiad-smoke") {

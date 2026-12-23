@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/FunnyFoXD/kubiad/internal/ir"
+	"github.com/FunnyFoXD/kubiad/internal/naming"
 )
 
 //go:embed templates/go.mod.tmpl
@@ -25,6 +26,9 @@ func Generate(program ir.Program, destination string, options Options) error {
 	}
 	if len(program.Deployments) != 1 || len(program.Services) > 1 {
 		return fmt.Errorf("the current generator supports one deployment and at most one service")
+	}
+	if err := validateManifestDefaults(program); err != nil {
+		return err
 	}
 	reconciler, err := renderReconciler(program)
 	if err != nil {
@@ -65,32 +69,77 @@ func Generate(program ir.Program, destination string, options Options) error {
 }
 
 func renderAPI(program ir.Program) string {
+	kind := naming.GoField(program.API.Kind)
 	var output strings.Builder
 	fmt.Fprintln(&output, "package v1alpha1")
-	fmt.Fprintf(&output, "\ntype %sSpec struct {\n", program.API.Kind)
+	fmt.Fprintf(&output, "\ntype %sSpec struct {\n", kind)
 	for _, field := range program.SpecFields {
-		fmt.Fprintf(&output, "\t%s %s\n", exported(field.Name), goType(field.Type))
+		fmt.Fprintf(&output, "\t%s %s\n", naming.GoField(field.Name), goType(field.Type))
 	}
-	fmt.Fprintf(&output, "}\n\ntype %sStatus struct {\n", program.API.Kind)
+	fmt.Fprintf(&output, "}\n\ntype %sStatus struct {\n", kind)
 	for _, field := range program.StatusFields {
-		fmt.Fprintf(&output, "\t%s %s\n", exported(field.Name), goType(field.Type))
+		fmt.Fprintf(&output, "\t%s %s\n", naming.GoField(field.Name), goType(field.Type))
 	}
-	fmt.Fprintf(&output, "}\n\ntype %s struct {\n\tSpec %sSpec\n\tStatus %sStatus\n}\n", program.API.Kind, program.API.Kind, program.API.Kind)
+	fmt.Fprintf(&output, "}\n\ntype %s struct {\n\tSpec %sSpec\n\tStatus %sStatus\n}\n", kind, kind, kind)
 	return output.String()
+}
+
+func requiredSpecFields(program ir.Program) []ir.SpecField {
+	var required []ir.SpecField
+	for _, field := range program.SpecFields {
+		if field.Required {
+			required = append(required, field)
+		}
+	}
+	return required
 }
 
 func renderCRD(program ir.Program) string {
 	var output strings.Builder
-	fmt.Fprintf(&output, "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n  name: %s.%s\nspec:\n  group: %s\n  names:\n    kind: %s\n    listKind: %sList\n    plural: %s\n    singular: %s\n  scope: Namespaced\n  versions:\n    - name: %s\n      served: true\n      storage: true\n      additionalPrinterColumns:\n", program.API.Plural, program.API.Group, program.API.Group, program.API.Kind, program.API.Kind, program.API.Plural, strings.ToLower(program.API.Kind), program.API.Version)
-	for _, field := range program.StatusFields {
-		fmt.Fprintf(&output, "        - jsonPath: .status.%s\n          name: %s\n          type: %s\n", field.Name, exported(field.Name), yamlType(field.Type))
-	}
-	fmt.Fprint(&output, "      subresources:\n        status: {}\n      schema:\n        openAPIV3Schema:\n          type: object\n          properties:\n            apiVersion:\n              type: string\n            kind:\n              type: string\n            metadata:\n              type: object\n            spec:\n              type: object\n              properties:\n")
-	for _, field := range program.SpecFields {
-		fmt.Fprintf(&output, "                %s:\n                  type: %s\n", field.Name, yamlType(field.Type))
-		if field.Type == ir.IntType {
-			fmt.Fprintln(&output, "                  format: int32")
+	api := program.API
+	fmt.Fprintf(&output, `apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: %s.%s
+spec:
+  group: %s
+  names:
+    kind: %s
+    listKind: %sList
+    plural: %s
+    singular: %s
+  scope: Namespaced
+  versions:
+    - name: %s
+      served: true
+      storage: true
+`, api.Plural, api.Group, yamlIdentifier(api.Group), yamlIdentifier(api.Kind), api.Kind,
+		yamlIdentifier(api.Plural), yamlIdentifier(strings.ToLower(api.Kind)), yamlIdentifier(api.Version))
+	if len(program.StatusFields) > 0 {
+		fmt.Fprintln(&output, "      additionalPrinterColumns:")
+		for _, field := range program.StatusFields {
+			fmt.Fprintf(&output, "        - jsonPath: .status.%s\n          name: %s\n          type: %s\n", field.Name, yamlIdentifier(naming.GoField(field.Name)), yamlType(field.Type))
 		}
+		fmt.Fprintln(&output, "      subresources:\n        status: {}")
+	}
+	output.WriteString(`      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            apiVersion:
+              type: string
+            kind:
+              type: string
+            metadata:
+              type: object
+            spec:
+              type: object
+`)
+	if len(program.SpecFields) > 0 {
+		fmt.Fprintln(&output, "              properties:")
+	}
+	for _, field := range program.SpecFields {
+		writeSchemaField(&output, field.Name, field.Type)
 		if field.Type == ir.StringType && field.Required {
 			fmt.Fprintln(&output, "                  minLength: 1")
 		}
@@ -104,31 +153,30 @@ func renderCRD(program ir.Program) string {
 			fmt.Fprintf(&output, "                  maximum: %d\n", *field.Constraints.Maximum)
 		}
 	}
-	for _, field := range program.SpecFields {
-		if field.Required {
-			fmt.Fprintln(&output, "              required:")
-			break
+	required := requiredSpecFields(program)
+	if len(required) > 0 {
+		fmt.Fprintln(&output, "              required:")
+		for _, field := range required {
+			fmt.Fprintf(&output, "                - %s\n", yamlIdentifier(field.Name))
 		}
 	}
-	for _, field := range program.SpecFields {
-		if field.Required {
-			fmt.Fprintf(&output, "                - %s\n", field.Name)
+	if len(program.StatusFields) > 0 {
+		fmt.Fprintln(&output, "            status:\n              type: object\n              properties:")
+		for _, field := range program.StatusFields {
+			writeSchemaField(&output, field.Name, field.Type)
 		}
 	}
-	fmt.Fprintln(&output, "            status:\n              type: object\n              properties:")
-	for _, field := range program.StatusFields {
-		fmt.Fprintf(&output, "                %s:\n                  type: %s\n", field.Name, yamlType(field.Type))
-		if field.Type == ir.IntType {
-			fmt.Fprintln(&output, "                  format: int32")
-		}
-	}
-	for _, field := range program.SpecFields {
-		if field.Required {
-			fmt.Fprintln(&output, "          required:\n            - spec")
-			break
-		}
+	if len(required) > 0 {
+		fmt.Fprintln(&output, "          required:\n            - spec")
 	}
 	return output.String()
+}
+
+func writeSchemaField(output *strings.Builder, name string, typ ir.Type) {
+	fmt.Fprintf(output, "                %s:\n                  type: %s\n", yamlIdentifier(name), yamlType(typ))
+	if typ == ir.IntType {
+		fmt.Fprintln(output, "                  format: int32")
+	}
 }
 
 func renderControllerPlan(program ir.Program) string {
@@ -223,9 +271,13 @@ func describeExpression(expression ir.Expression) string {
 }
 
 func renderRBAC(program ir.Program) string {
-	output := fmt.Sprintf("apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: kubiad-manager-role\nrules:\n  - apiGroups:\n      - %s\n    resources:\n      - %s\n    verbs:\n      - get\n      - list\n      - watch\n  - apiGroups:\n      - %s\n    resources:\n      - %s/status\n    verbs:\n      - update\n", program.API.Group, program.API.Plural, program.API.Group, program.API.Plural)
+	group := yamlIdentifier(program.API.Group)
+	output := fmt.Sprintf("apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: kubiad-manager-role\nrules:\n  - apiGroups:\n      - %s\n    resources:\n      - %s\n    verbs:\n      - get\n      - list\n      - watch\n", group, yamlIdentifier(program.API.Plural))
+	if len(program.StatusFields) > 0 {
+		output += fmt.Sprintf("  - apiGroups:\n      - %s\n    resources:\n      - %s/status\n    verbs:\n      - update\n", group, program.API.Plural)
+	}
 	if len(program.Deployments) > 0 {
-		output += fmt.Sprintf("  - apiGroups:\n      - %s\n    resources:\n      - %s/finalizers\n    verbs:\n      - update\n", program.API.Group, program.API.Plural)
+		output += fmt.Sprintf("  - apiGroups:\n      - %s\n    resources:\n      - %s/finalizers\n    verbs:\n      - update\n", group, program.API.Plural)
 		output += "  - apiGroups:\n      - apps\n    resources:\n      - deployments\n    verbs:\n      - create\n      - get\n      - list\n      - update\n      - watch\n"
 	}
 	if len(program.Services) > 0 {
@@ -243,6 +295,7 @@ func goType(typ ir.Type) string {
 	}
 	return "string"
 }
+
 func yamlType(typ ir.Type) string {
 	if typ == ir.IntType {
 		return "integer"
@@ -253,9 +306,24 @@ func yamlType(typ ir.Type) string {
 	return "string"
 }
 
+// validateManifestDefaults rejects characters that Kustomize loses during YAML conversion
+func validateManifestDefaults(program ir.Program) error {
+	for _, field := range program.SpecFields {
+		if field.Default == nil || field.Type != ir.StringType {
+			continue
+		}
+		for _, r := range field.Default.String {
+			if (r >= 0x7f && r <= 0x9f) || r == 0xfffe || r == 0xffff {
+				return fmt.Errorf("spec.%s default contains %U which cannot be preserved by Kustomize", field.Name, r)
+			}
+		}
+	}
+	return nil
+}
+
 func yamlConstant(value ir.Constant) string {
 	if value.Type == ir.StringType {
-		return fmt.Sprintf("%q", value.String)
+		return strconv.QuoteToASCII(value.String)
 	}
 	if value.Type == ir.BoolType {
 		return strconv.FormatBool(value.Bool)
@@ -263,4 +331,15 @@ func yamlConstant(value ir.Constant) string {
 	return strconv.FormatInt(int64(value.Int), 10)
 }
 
-func exported(name string) string { return strings.ToUpper(name[:1]) + name[1:] }
+// yamlIdentifier keeps names that YAML could interpret as scalars in string form
+func yamlIdentifier(name string) string {
+	lower := strings.ToLower(name)
+	if lower == "" || lower[0] < 'a' || lower[0] > 'z' {
+		return strconv.Quote(name)
+	}
+	switch lower {
+	case "y", "yes", "on", "true", "n", "no", "off", "false", "null":
+		return strconv.Quote(name)
+	}
+	return name
+}

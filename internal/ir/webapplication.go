@@ -34,19 +34,7 @@ func WebApplication() Program {
 			ID: applicationService, Name: "applicationService", TargetDeploymentID: applicationDeployment,
 			Port: specReference(portField, IntType), TargetPort: specReference(portField, IntType),
 		}},
-		Reconcile: Reconcile{
-			Rules: []ReconcileRule{{
-				Condition: observableReference(applicationDeployment, "ready", BoolType),
-				Assignments: []StatusAssignment{
-					{TargetFieldID: phaseField, Value: Expression{Kind: StringConstantExpression, Type: StringType, BindingTime: ReconcileTime, Provenance: Desired, StringValue: "Ready"}},
-					{TargetFieldID: readyReplicasField, Value: observableReference(applicationDeployment, "readyReplicas", IntType)},
-				},
-			}},
-			Otherwise: &ReconcileBlock{Assignments: []StatusAssignment{
-				{TargetFieldID: phaseField, Value: Expression{Kind: StringConstantExpression, Type: StringType, BindingTime: ReconcileTime, Provenance: Desired, StringValue: "Progressing"}},
-				{TargetFieldID: readyReplicasField, Value: observableReference(applicationDeployment, "readyReplicas", IntType)},
-			}},
-		},
+		Reconcile: deploymentStatusReconcile(applicationDeployment, phaseField, readyReplicasField),
 	}
 }
 

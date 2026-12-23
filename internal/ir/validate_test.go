@@ -147,3 +147,74 @@ func TestValidateRejectsCorpusStaticCases(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateRejectsMalformedIR(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*Program)
+		want   string
+	}{
+		{"reconcile-time bool literal as condition", func(p *Program) {
+			p.Reconcile.Rules[0].Condition = Expression{Kind: BoolConstantExpression, Type: BoolType, BindingTime: ReconcileTime, Provenance: Desired, BoolValue: true}
+		}, "invalid bool constant"},
+		{"reconcile-time string literal", func(p *Program) {
+			p.Reconcile.Rules[0].Assignments[0].Value.BindingTime = ReconcileTime
+		}, "invalid string constant"},
+		{"unstaged int literal", func(p *Program) {
+			p.Deployments[0].Replicas = Expression{Kind: IntConstantExpression, Type: IntType, Provenance: Desired, IntValue: 1}
+		}, "invalid int constant"},
+		{"nonprimitive spec type", func(p *Program) {
+			p.SpecFields = append(p.SpecFields, SpecField{ID: "spec:other", Name: "other", Type: DeploymentReferenceType})
+		}, "unsupported spec field type"},
+		{"nonprimitive status type", func(p *Program) {
+			p.StatusFields = append(p.StatusFields, StatusField{ID: "status:other", Name: "other", Type: "unknown"})
+		}, "unsupported status field type"},
+		{"string range", func(p *Program) {
+			p.SpecFields[0].Constraints = Constraints{Minimum: int32Pointer(1)}
+		}, "range is only valid for int fields"},
+		{"duplicate spec name", func(p *Program) {
+			p.SpecFields[1].Name = "image"
+		}, "duplicate spec field"},
+		{"spec Go collision", func(p *Program) {
+			p.SpecFields[1].Name = "Image"
+		}, "collide after Go name normalization"},
+		{"status Go collision", func(p *Program) {
+			p.StatusFields[1].Name = "Phase"
+		}, "collide after Go name normalization"},
+		{"spec and status name overlap", func(p *Program) {
+			p.StatusFields[0].Name = "image"
+		}, "declared in both spec and status"},
+		{"resource names across kinds", func(p *Program) {
+			p.Services[0].Name = p.Deployments[0].Name
+		}, "use the same name"},
+		{"deployment collision", func(p *Program) {
+			d := p.Deployments[0]
+			d.ID, d.Name = "deployment:other", "Application"
+			p.Deployments = append(p.Deployments, d)
+		}, "collide after Kubernetes name normalization"},
+		{"service collision", func(p *Program) {
+			s := p.Services[0]
+			s.ID, s.Name = "service:other", "ApplicationService"
+			p.Services = append(p.Services, s)
+		}, "collide after Kubernetes name normalization"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			program := WebApplication()
+			test.mutate(&program)
+			if err := program.Validate(); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("Validate() = %v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestReferenceLiteralsAreCompileTime(t *testing.T) {
+	for _, p := range []Program{WebApplication(), WorkerApplication(), ScalableWebApplication()} {
+		for _, x := range []Expression{p.Reconcile.Rules[0].Assignments[0].Value, p.Reconcile.Otherwise.Assignments[0].Value} {
+			if x.BindingTime != CompileTime {
+				t.Errorf("%s: literal %q has binding time %q", p.API.Kind, x.StringValue, x.BindingTime)
+			}
+		}
+	}
+}

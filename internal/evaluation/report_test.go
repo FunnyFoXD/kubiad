@@ -154,3 +154,21 @@ func TestRunPreservesSetupFailureAndRejectsOldEvidence(t *testing.T) {
 		t.Fatalf("old evidence was overwritten: %v", err)
 	}
 }
+
+func TestReportEscapesCommandOnlyInMarkdown(t *testing.T) {
+	dir := t.TempDir()
+	filter := "^(TestGeneratedEnvtest|TestKubebuilderEnvtest)$"
+	report := Report{Commands: []CommandResult{{Args: []string{"go", "test", "-run", filter}}}}
+	if err := writeReport(dir, report); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"summary.md":  "TestGeneratedEnvtest\\|TestKubebuilderEnvtest",
+		"report.json": filter,
+	} {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || !strings.Contains(string(data), want) {
+			t.Errorf("%s: missing %q, err = %v", name, want, err)
+		}
+	}
+}

@@ -51,17 +51,29 @@ func renderManager(program ir.Program, module string) string {
 
 func renderSample(program ir.Program) string {
 	var output strings.Builder
-	fmt.Fprintf(&output, "apiVersion: %s/%s\nkind: %s\nmetadata:\n  name: example-%s\nspec:\n", program.API.Group, program.API.Version, program.API.Kind, strings.ToLower(program.API.Kind))
-	for _, field := range program.SpecFields {
-		if field.Required {
-			switch field.Type {
-			case ir.StringType:
-				fmt.Fprintf(&output, "  %s: example:latest\n", field.Name)
-			case ir.IntType:
-				fmt.Fprintf(&output, "  %s: 1\n", field.Name)
-			case ir.BoolType:
-				fmt.Fprintf(&output, "  %s: true\n", field.Name)
+	fmt.Fprintf(&output, "apiVersion: %s/%s\nkind: %s\nmetadata:\n  name: example-%s\n", program.API.Group, program.API.Version, yamlIdentifier(program.API.Kind), strings.ToLower(program.API.Kind))
+	required := requiredSpecFields(program)
+	if len(required) == 0 {
+		output.WriteString("spec: {}\n")
+		return output.String()
+	}
+	output.WriteString("spec:\n")
+	for _, field := range required {
+		name := yamlIdentifier(field.Name)
+		switch field.Type {
+		case ir.StringType:
+			fmt.Fprintf(&output, "  %s: example:latest\n", name)
+		case ir.IntType:
+			value := int32(1)
+			if field.Constraints.Minimum != nil {
+				value = max(value, *field.Constraints.Minimum)
 			}
+			if field.Constraints.Maximum != nil {
+				value = min(value, *field.Constraints.Maximum)
+			}
+			fmt.Fprintf(&output, "  %s: %d\n", name, value)
+		case ir.BoolType:
+			fmt.Fprintf(&output, "  %s: true\n", name)
 		}
 	}
 	return output.String()

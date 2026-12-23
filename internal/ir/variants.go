@@ -73,12 +73,12 @@ func deploymentStatusReconcile(deployment ResourceID, phase, readyReplicas Field
 		Rules: []ReconcileRule{{
 			Condition: observableReference(deployment, "ready", BoolType),
 			Assignments: []StatusAssignment{
-				{TargetFieldID: phase, Value: Expression{Kind: StringConstantExpression, Type: StringType, BindingTime: ReconcileTime, Provenance: Desired, StringValue: "Ready"}},
+				{TargetFieldID: phase, Value: Expression{Kind: StringConstantExpression, Type: StringType, BindingTime: CompileTime, Provenance: Desired, StringValue: "Ready"}},
 				{TargetFieldID: readyReplicas, Value: observableReference(deployment, "readyReplicas", IntType)},
 			},
 		}},
 		Otherwise: &ReconcileBlock{Assignments: []StatusAssignment{
-			{TargetFieldID: phase, Value: Expression{Kind: StringConstantExpression, Type: StringType, BindingTime: ReconcileTime, Provenance: Desired, StringValue: "Progressing"}},
+			{TargetFieldID: phase, Value: Expression{Kind: StringConstantExpression, Type: StringType, BindingTime: CompileTime, Provenance: Desired, StringValue: "Progressing"}},
 			{TargetFieldID: readyReplicas, Value: observableReference(deployment, "readyReplicas", IntType)},
 		}},
 	}
