@@ -36,15 +36,15 @@ func lower(file sourceFile) (ir.Program, error) {
 	program.SpecFields = spec
 	program.StatusFields = status
 
-	resources, err := declareResources(file.resources)
+	deploymentByName, err := declareResources(file.resources)
 	if err != nil {
 		return ir.Program{}, err
 	}
-	deployments, deploymentByName, err := lowerDeployments(file.resources, specByName, resources.deployments)
+	deployments, err := lowerDeployments(file.resources, specByName, deploymentByName)
 	if err != nil {
 		return ir.Program{}, err
 	}
-	services, err := lowerServices(file.resources, specByName, deploymentByName, resources.deployments)
+	services, err := lowerServices(file.resources, specByName, deploymentByName)
 	if err != nil {
 		return ir.Program{}, err
 	}
@@ -57,6 +57,9 @@ func lower(file sourceFile) (ir.Program, error) {
 	}
 	program.Reconcile = reconcile
 	if err := program.Validate(); err != nil {
+		if apiErr, ok := err.(*ir.APIError); ok {
+			return ir.Program{}, problem(file.api.values[apiErr.Property].span, "%v", apiErr)
+		}
 		return ir.Program{}, problem(file.name.span, "invalid operator: %v", err)
 	}
 	return program, nil
@@ -65,13 +68,10 @@ func lower(file sourceFile) (ir.Program, error) {
 func lowerSpecFields(fields []fieldDecl) ([]ir.SpecField, map[string]ir.SpecField, error) {
 	result := make([]ir.SpecField, 0, len(fields))
 	byName := map[string]ir.SpecField{}
-	goNames := map[string]string{}
+	goNames := naming.FieldNames{}
 	for _, field := range fields {
-		if _, exists := byName[field.name.text]; exists {
-			return nil, nil, problem(field.name.span, "duplicate spec field %q", field.name.text)
-		}
-		if other, exists := goNames[goName(field.name.text)]; exists {
-			return nil, nil, problem(field.name.span, "spec fields %q and %q collide after Go name normalization", other, field.name.text)
+		if err := goNames.Add("spec", field.name.text); err != nil {
+			return nil, nil, problem(field.name.span, "%v", err)
 		}
 		typ, err := lowerType(field.typ)
 		if err != nil {
@@ -106,7 +106,6 @@ func lowerSpecFields(fields []fieldDecl) ([]ir.SpecField, map[string]ir.SpecFiel
 		}
 		result = append(result, resultField)
 		byName[field.name.text] = resultField
-		goNames[goName(field.name.text)] = field.name.text
 	}
 	return result, byName, nil
 }
@@ -114,7 +113,7 @@ func lowerSpecFields(fields []fieldDecl) ([]ir.SpecField, map[string]ir.SpecFiel
 func lowerStatusFields(fields []fieldDecl, spec map[string]ir.SpecField) ([]ir.StatusField, map[string]ir.StatusField, error) {
 	result := make([]ir.StatusField, 0, len(fields))
 	byName := map[string]ir.StatusField{}
-	goNames := map[string]string{}
+	goNames := naming.FieldNames{}
 	for _, field := range fields {
 		if field.required || field.defaulted != nil || field.minimum != nil {
 			return nil, nil, problem(field.name.span, "status field %q cannot have constraints", field.name.text)
@@ -122,11 +121,8 @@ func lowerStatusFields(fields []fieldDecl, spec map[string]ir.SpecField) ([]ir.S
 		if _, exists := spec[field.name.text]; exists {
 			return nil, nil, problem(field.name.span, "field %q is declared in both spec and status", field.name.text)
 		}
-		if _, exists := byName[field.name.text]; exists {
-			return nil, nil, problem(field.name.span, "duplicate status field %q", field.name.text)
-		}
-		if other, exists := goNames[goName(field.name.text)]; exists {
-			return nil, nil, problem(field.name.span, "status fields %q and %q collide after Go name normalization", other, field.name.text)
+		if err := goNames.Add("status", field.name.text); err != nil {
+			return nil, nil, problem(field.name.span, "%v", err)
 		}
 		typ, err := lowerType(field.typ)
 		if err != nil {
@@ -135,72 +131,65 @@ func lowerStatusFields(fields []fieldDecl, spec map[string]ir.SpecField) ([]ir.S
 		resultField := ir.StatusField{ID: statusID(field.name.text), Name: field.name.text, Type: typ, Source: field.name.span}
 		result = append(result, resultField)
 		byName[field.name.text] = resultField
-		goNames[goName(field.name.text)] = field.name.text
 	}
 	return result, byName, nil
 }
 
-type resourceDeclarations struct{ deployments map[string]resourceDecl }
-
-func declareResources(resources []resourceDecl) (resourceDeclarations, error) {
-	result := resourceDeclarations{deployments: map[string]resourceDecl{}}
-	names := map[string]token{}
-	normalizedNames := map[string]token{}
+// declareResources indexes deployment identities before resolving forward references
+func declareResources(resources []resourceDecl) (map[string]ir.Deployment, error) {
+	deployments := map[string]ir.Deployment{}
+	names := naming.NewResourceNames()
 	for _, resource := range resources {
-		if previous, exists := names[resource.name.text]; exists {
-			return resourceDeclarations{}, problem(resource.name.span, "resources %q and %q use the same name", previous.text, resource.name.text)
+		name := resource.name.text
+		if err := names.Add(resource.kind.text, name); err != nil {
+			return nil, problem(resource.name.span, "%v", err)
 		}
-		names[resource.name.text] = resource.name
-		key := resource.kind.text + ":" + naming.KubernetesPart(resource.name.text)
-		if previous, exists := normalizedNames[key]; exists {
-			return resourceDeclarations{}, problem(resource.name.span, "resources %q and %q collide after Kubernetes name normalization", previous.text, resource.name.text)
-		}
-		normalizedNames[key] = resource.name
 		if resource.kind.text == "deployment" {
-			result.deployments[resource.name.text] = resource
+			deployments[name] = ir.Deployment{ID: deploymentID(name), Name: name, Source: resource.span}
 		}
 	}
-	return result, nil
+	return deployments, nil
 }
 
-func lowerDeployments(resources []resourceDecl, spec map[string]ir.SpecField, declarations map[string]resourceDecl) ([]ir.Deployment, map[string]ir.Deployment, error) {
+func lowerDeployments(resources []resourceDecl, spec map[string]ir.SpecField, byName map[string]ir.Deployment) ([]ir.Deployment, error) {
 	result := []ir.Deployment{}
-	byName := map[string]ir.Deployment{}
 	for _, resource := range resources {
 		if resource.kind.text != "deployment" {
 			continue
 		}
 		image, exists := resource.properties["image"]
 		if !exists {
-			return nil, nil, problem(resource.span, "deployment %q is missing image", resource.name.text)
+			return nil, problem(resource.span, "deployment %q is missing image", resource.name.text)
 		}
 		replicas, exists := resource.properties["replicas"]
 		if !exists {
-			return nil, nil, problem(resource.span, "deployment %q is missing replicas", resource.name.text)
+			return nil, problem(resource.span, "deployment %q is missing replicas", resource.name.text)
 		}
-		loweredImage, err := lowerDesired(image, ir.StringType, spec, declarations)
+		loweredImage, err := lowerDesired(image, ir.StringType, spec, byName)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		loweredReplicas, err := lowerDesiredInteger(replicas, spec, declarations, 0, math.MaxInt32)
+		loweredReplicas, err := lowerDesiredInteger(replicas, spec, byName, 0, math.MaxInt32)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		deployment := ir.Deployment{ID: deploymentID(resource.name.text), Name: resource.name.text, Image: loweredImage, Replicas: loweredReplicas, Source: resource.span}
+		deployment := byName[resource.name.text]
+		deployment.Image = loweredImage
+		deployment.Replicas = loweredReplicas
 		if port, exists := resource.properties["containerPort"]; exists {
-			loweredPort, err := lowerDesiredInteger(port, spec, declarations, 1, 65535)
+			loweredPort, err := lowerDesiredInteger(port, spec, byName, 1, 65535)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			deployment.ContainerPort = &loweredPort
 		}
 		result = append(result, deployment)
 		byName[resource.name.text] = deployment
 	}
-	return result, byName, nil
+	return result, nil
 }
 
-func lowerServices(resources []resourceDecl, spec map[string]ir.SpecField, deployments map[string]ir.Deployment, declarations map[string]resourceDecl) ([]ir.Service, error) {
+func lowerServices(resources []resourceDecl, spec map[string]ir.SpecField, byName map[string]ir.Deployment) ([]ir.Service, error) {
 	result := []ir.Service{}
 	for _, resource := range resources {
 		if resource.kind.text != "service" {
@@ -213,7 +202,7 @@ func lowerServices(resources []resourceDecl, spec map[string]ir.SpecField, deplo
 		if target.literal != nil || target.prefix != "deployment" || target.property != nil {
 			return nil, problem(target.span, "service target must reference a deployment")
 		}
-		deployment, exists := deployments[target.name.text]
+		deployment, exists := byName[target.name.text]
 		if !exists {
 			return nil, problem(target.name.span, "service %q targets unknown deployment %q", resource.name.text, target.name.text)
 		}
@@ -224,7 +213,7 @@ func lowerServices(resources []resourceDecl, spec map[string]ir.SpecField, deplo
 		if !exists {
 			return nil, problem(resource.span, "service %q is missing port", resource.name.text)
 		}
-		loweredPort, err := lowerDesiredInteger(port, spec, declarations, 1, 65535)
+		loweredPort, err := lowerDesiredInteger(port, spec, byName, 1, 65535)
 		if err != nil {
 			return nil, err
 		}
@@ -303,8 +292,8 @@ func lowerAssignments(assignments []statusAssignment, spec map[string]ir.SpecFie
 	return result, nil
 }
 
-func lowerDesiredInteger(value expression, spec map[string]ir.SpecField, declarations map[string]resourceDecl, minimum, maximum int32) (ir.Expression, error) {
-	result, err := lowerDesired(value, ir.IntType, spec, declarations)
+func lowerDesiredInteger(value expression, spec map[string]ir.SpecField, deployments map[string]ir.Deployment, minimum, maximum int32) (ir.Expression, error) {
+	result, err := lowerDesired(value, ir.IntType, spec, deployments)
 	if err != nil {
 		return ir.Expression{}, err
 	}
@@ -314,12 +303,8 @@ func lowerDesiredInteger(value expression, spec map[string]ir.SpecField, declara
 	return result, nil
 }
 
-func lowerDesired(value expression, expected ir.Type, spec map[string]ir.SpecField, declarations map[string]resourceDecl) (ir.Expression, error) {
-	knownDeployments := map[string]ir.Deployment{}
-	for name := range declarations {
-		knownDeployments[name] = ir.Deployment{ID: deploymentID(name)}
-	}
-	result, err := lowerExpression(value, spec, knownDeployments)
+func lowerDesired(value expression, expected ir.Type, spec map[string]ir.SpecField, deployments map[string]ir.Deployment) (ir.Expression, error) {
+	result, err := lowerExpression(value, spec, deployments)
 	if err != nil {
 		return ir.Expression{}, err
 	}
@@ -357,10 +342,8 @@ func lowerExpression(value expression, spec map[string]ir.SpecField, deployments
 		if value.property == nil {
 			return ir.Expression{}, problem(value.span, "deployment reference is only valid as a service target")
 		}
-		if deployments == nil {
-			return ir.Expression{}, problem(value.name.span, "observed deployment values cannot define desired state")
-		}
-		if _, exists := deployments[value.name.text]; !exists {
+		deployment, exists := deployments[value.name.text]
+		if !exists {
 			return ir.Expression{}, problem(value.name.span, "unknown deployment %q", value.name.text)
 		}
 		typ := ir.Type("")
@@ -372,7 +355,7 @@ func lowerExpression(value expression, spec map[string]ir.SpecField, deployments
 		default:
 			return ir.Expression{}, problem(value.property.span, "unknown deployment observable %q", value.property.text)
 		}
-		return ir.Expression{Kind: ir.ObservableReferenceExpression, Type: typ, BindingTime: ir.ReconcileTime, Provenance: ir.Observed, ResourceID: deploymentID(value.name.text), Property: value.property.text, Source: value.span}, nil
+		return ir.Expression{Kind: ir.ObservableReferenceExpression, Type: typ, BindingTime: ir.ReconcileTime, Provenance: ir.Observed, ResourceID: deployment.ID, Property: value.property.text, Source: value.span}, nil
 	}
 	return ir.Expression{}, problem(value.span, "unsupported expression")
 }
@@ -407,4 +390,3 @@ func specID(name string) ir.FieldID          { return ir.FieldID("spec:" + name)
 func statusID(name string) ir.FieldID        { return ir.FieldID("status:" + name) }
 func deploymentID(name string) ir.ResourceID { return ir.ResourceID("deployment:" + name) }
 func serviceID(name string) ir.ResourceID    { return ir.ResourceID("service:" + name) }
-func goName(name string) string              { return strings.ToUpper(name[:1]) + name[1:] }

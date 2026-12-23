@@ -115,7 +115,7 @@ func TestReconcileShape(t *testing.T) {
 	}
 }
 
-func TestGenerateRejectsUnsupportedExpressionsBeforeWriting(t *testing.T) {
+func TestGenerateRejectsUnsupportedFieldTypesBeforeWriting(t *testing.T) {
 	program := ir.WebApplication()
 	program.SpecFields = append(program.SpecFields, ir.SpecField{ID: "spec:unsupported", Name: "unsupported", Type: "unsupported"})
 	program.StatusFields = append(program.StatusFields, ir.StatusField{ID: "status:unsupported", Name: "unsupported", Type: "unsupported"})
@@ -124,8 +124,8 @@ func TestGenerateRejectsUnsupportedExpressionsBeforeWriting(t *testing.T) {
 	program.Reconcile.Otherwise.Assignments = append(program.Reconcile.Otherwise.Assignments, assignment)
 	destination := t.TempDir()
 	err := Generate(program, destination, Options{})
-	if err == nil || !strings.Contains(err.Error(), "unsupported expression") {
-		t.Fatalf("Generate() error = %v, want unsupported expression", err)
+	if err == nil || !strings.Contains(err.Error(), "unsupported spec field type") {
+		t.Fatalf("Generate() error = %v, want unsupported spec field type", err)
 	}
 	files, err := os.ReadDir(destination)
 	if err != nil {

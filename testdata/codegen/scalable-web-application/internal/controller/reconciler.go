@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"math"
 	"reflect"
@@ -14,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/util/validation"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -36,44 +38,69 @@ func (r *Reconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.
 		}
 		return ctrl.Result{}, fmt.Errorf("read primary resource: %w", err)
 	}
+	if !application.GetDeletionTimestamp().IsZero() {
+		return ctrl.Result{}, nil
+	}
 
 	image, err := requiredString(application, "image")
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("resolve deployment image: %w", err)
 	}
+	if image == "" {
+		return ctrl.Result{}, fmt.Errorf("deployment image must not be empty")
+	}
 	replicas, err := int32Value(application, "replicas", 1)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("resolve deployment replicas: %w", err)
+	}
+	if replicas < 0 {
+		return ctrl.Result{}, fmt.Errorf("deployment replicas cannot be negative")
 	}
 	containerPort, err := requiredInt32(application, "port")
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("resolve deployment containerPort: %w", err)
 	}
+	if len(validation.IsValidPortNum(int(containerPort))) != 0 {
+		return ctrl.Result{}, fmt.Errorf("deployment containerPort must be in 1..65535")
+	}
 	servicePort, err := requiredInt32(application, "port")
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("resolve Service port: %w", err)
+	}
+	if len(validation.IsValidPortNum(int(servicePort))) != 0 {
+		return ctrl.Result{}, fmt.Errorf("Service port must be in 1..65535")
 	}
 	serviceTargetPort, err := requiredInt32(application, "port")
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("resolve Service targetPort: %w", err)
 	}
+	if len(validation.IsValidPortNum(int(serviceTargetPort))) != 0 {
+		return ctrl.Result{}, fmt.Errorf("Service targetPort must be in 1..65535")
+	}
 
-	labels := map[string]string{"kubiad.dev/instance": application.GetName(), "kubiad.dev/resource": "application"}
+	labels := map[string]string{
+		"kubiad.dev/instance": instanceLabel(application.GetName()),
+		"kubiad.dev/resource": "application",
+	}
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: application.GetName() + "-application", Namespace: application.GetNamespace()},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      validName(application.GetName()+"-application", validation.IsDNS1123Subdomain),
+			Namespace: application.GetNamespace(),
+		},
 	}
 	var deploymentVersion string
 	deploymentOperation, err := controllerutil.CreateOrUpdate(ctx, r.Client, deployment, func() error {
 		deploymentVersion = deployment.ResourceVersion
+		if err := r.setChildOwner(application, deployment); err != nil {
+			return err
+		}
 		deployment.Spec.Selector = &metav1.LabelSelector{MatchLabels: labels}
 		deployment.Spec.Replicas = &replicas
 		deployment.Spec.Template.ObjectMeta.Labels = labels
-		deployment.Spec.Template.Spec.Containers = []corev1.Container{{
-			Name:  "application",
-			Image: image,
-			Ports: []corev1.ContainerPort{{Name: "application", ContainerPort: containerPort}},
-		}}
-		return controllerutil.SetControllerReference(application, deployment, r.Scheme)
+		container := managedContainer(&deployment.Spec.Template.Spec, "application")
+		container.Image = image
+		container.Ports = []corev1.ContainerPort{{Name: "application", ContainerPort: containerPort, Protocol: corev1.ProtocolTCP}}
+		return nil
 	})
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("reconcile Deployment %s: %w", deployment.Name, err)
@@ -83,19 +110,26 @@ func (r *Reconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.
 	}
 
 	service := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: application.GetName() + "-application-service", Namespace: application.GetNamespace()},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      validName(application.GetName()+"-application-service", validation.IsDNS1035Label),
+			Namespace: application.GetNamespace(),
+		},
 	}
 	var serviceVersion string
 	serviceOperation, err := controllerutil.CreateOrUpdate(ctx, r.Client, service, func() error {
 		serviceVersion = service.ResourceVersion
+		if err := r.setChildOwner(application, service); err != nil {
+			return err
+		}
 		service.Spec.Type = corev1.ServiceTypeClusterIP
 		service.Spec.Selector = labels
 		service.Spec.Ports = []corev1.ServicePort{{
 			Name:       "application-service",
 			Port:       servicePort,
+			Protocol:   corev1.ProtocolTCP,
 			TargetPort: intstr.FromInt32(serviceTargetPort),
 		}}
-		return controllerutil.SetControllerReference(application, service, r.Scheme)
+		return nil
 	})
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("reconcile Service %s: %w", service.Name, err)
@@ -104,13 +138,47 @@ func (r *Reconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.
 		logger.Info("Service reconciled", "service", service.Name, "operation", serviceOperation, "port", servicePort, "targetPort", serviceTargetPort)
 	}
 
-	if err := r.Get(ctx, client.ObjectKeyFromObject(deployment), deployment); err != nil {
-		return ctrl.Result{}, fmt.Errorf("read Deployment %s observations: %w", deployment.Name, err)
-	}
 	if err := r.updateStatus(ctx, application, deployment, replicas); err != nil {
 		return ctrl.Result{}, fmt.Errorf("reconcile status: %w", err)
 	}
 	return ctrl.Result{}, nil
+}
+
+// validName preserves existing names when they meet the destination's Kubernetes rules
+func validName(name string, validate func(string) []string) string {
+	if len(validate(name)) == 0 {
+		return name
+	}
+	digest := sha256.Sum256([]byte(name))
+	return fmt.Sprintf("kubiad-%x", digest[:16])
+}
+
+// instanceLabel uses a separator that cannot occur in a resource name
+func instanceLabel(name string) string {
+	if len(name) <= 63 {
+		return name
+	}
+	digest := sha256.Sum256([]byte(name))
+	return fmt.Sprintf("kubiad_%x", digest[:16])
+}
+
+// managedContainer keeps API defaults and leaves injected sidecars in place
+func managedContainer(pod *corev1.PodSpec, name string) *corev1.Container {
+	for i := range pod.Containers {
+		if pod.Containers[i].Name == name {
+			return &pod.Containers[i]
+		}
+	}
+	pod.Containers = append(pod.Containers, corev1.Container{Name: name})
+	return &pod.Containers[len(pod.Containers)-1]
+}
+
+// setChildOwner rejects existing objects that do not belong to this instance
+func (r *Reconciler) setChildOwner(application *unstructured.Unstructured, child client.Object) error {
+	if child.GetResourceVersion() != "" && !metav1.IsControlledBy(child, application) {
+		return fmt.Errorf("existing object is not controlled by %s %s (UID %s)", application.GetKind(), application.GetName(), application.GetUID())
+	}
+	return controllerutil.SetControllerReference(application, child, r.Scheme)
 }
 
 func (r *Reconciler) updateStatus(ctx context.Context, application *unstructured.Unstructured, deployment *appsv1.Deployment, desiredReplicas int32) error {

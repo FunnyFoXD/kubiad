@@ -59,7 +59,7 @@ func (p *syntaxParser) parseSource() (sourceFile, error) {
 	for !p.atSymbol("}") {
 		section := p.current()
 		position, ok := order[section.text]
-		if !ok {
+		if section.kind != identifierToken || !ok {
 			return sourceFile{}, p.blockProblem("operator", "a program section")
 		}
 		if seen[section.text] {
@@ -281,7 +281,7 @@ func (p *syntaxParser) parseReconcile() (reconcileSection, error) {
 	section := reconcileSection{}
 	for !p.atSymbol("}") {
 		keyword := p.current()
-		if keyword.text == "when" {
+		if keyword.kind == identifierToken && keyword.text == "when" {
 			if section.otherwise != nil {
 				return reconcileSection{}, problem(keyword.span, "when block cannot follow otherwise")
 			}
@@ -297,7 +297,7 @@ func (p *syntaxParser) parseReconcile() (reconcileSection, error) {
 			section.rules = append(section.rules, whenBlock{condition: condition, assignments: assignments, span: keyword.span})
 			continue
 		}
-		if keyword.text == "otherwise" {
+		if keyword.kind == identifierToken && keyword.text == "otherwise" {
 			if section.otherwise != nil {
 				return reconcileSection{}, problem(keyword.span, "duplicate otherwise block")
 			}

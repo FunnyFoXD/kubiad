@@ -10,15 +10,21 @@ and owner-reference admission, independently of YAML rendering.
 | Resource | Verbs | Reason |
 | --- | --- | --- |
 | Primary CR | get, list, watch | Reconcile lookup and manager cache/watch |
-| Primary CR/status | update | Persist changed observed status |
+| Primary CR/status, when status fields exist | update | Persist changed observed status |
 | Primary CR/finalizers | update | Admission permission for blocking owner references |
 | apps/Deployment | create, get, list, update, watch | CreateOrUpdate, observations and ownership watch |
 | core/Service, when declared | create, get, list, update, watch | CreateOrUpdate and ownership watch |
 
-This gives **15 tuples** for WebApplication and ScalableWebApplication and
-**10 tuples** for WorkerApplication. Service routing and garbage collection
-are performed by Kubernetes components; the operator does not need direct
-Pod management or deletion privileges for these scenarios.
+All three examples declare status fields. WebApplication and
+ScalableWebApplication each need **15 tuples**. WorkerApplication needs
+**10** because it has no Service. Kubernetes handles Service routing and
+garbage collection, so these controllers need no Pod or deletion privileges.
+
+For a program without status fields, the
+[generator](../internal/generator/generator.go) omits the `/status` rule
+and keeps `/finalizers` for owner references.
+[TestManifestWithoutStatus](../internal/generator/manifest_test.go) checks
+that case separately from the six profiles below.
 
 For required set R and granted set G, report `|R|`, `|G|`, missing `R - G`
 and excess `G - R`. Equality is the acceptance criterion for this reviewed

@@ -82,9 +82,11 @@ This is a shared behavioral contract, not a byte-for-byte comparison or a
 proof of equivalence for arbitrary execution traces. Intentional differences
 remain visible:
 
-- Baselines use hashed instance labels and an extra managed-by label;
-  generated operators use the application name. Selectors must match their
-  own Pod labels and exclude the other instance, not have identical strings
+- Baselines use hashed instance labels and an extra managed-by label.
+  Generated operators use the application name for `kubiad.dev/instance`
+  up to 63 characters and `kubiad_` followed by a digest for longer names.
+  The test checks each selector against the Pod template labels of both
+  instances
 - Container and Service port names may differ, while port numbers and
   routing relationships must match the declared configuration
 - Baseline status serialization can omit zero readyReplicas; the contract
@@ -129,6 +131,16 @@ ScalableWebApplication in each implementation profile:
 WorkerApplication additionally has no container port or Service, and its
 identity cannot list Services. ScalableWebApplication's port is required
 rather than defaulted.
+
+### Checks specific to generated controllers
+
+The shared lifecycle test compares resource versions. To catch redundant
+requests even when the API server keeps the same version,
+[TestGeneratedReconcileLifecycle](../internal/generator/reconcile_lifecycle_test.go)
+runs a generated controller with a fake client and counts update calls.
+The [fixture](../internal/generator/testdata/reconcile-lifecycle_test.go.txt)
+also covers conflicting owners, deletion, a stale Deployment cache, long
+names and invalid ports. These checks run in the ordinary Go suite.
 
 ## RBAC model and boundaries
 

@@ -7,7 +7,7 @@
 Kubiad compiles a `.kbi` file into a Kubernetes operator written in Go.
 Each instance of your custom resource owns one Deployment and, optionally,
 a ClusterIP Service. The generated operator runs on controller-runtime.
-You only need Kubiad when you change the operator definition.
+The controller runs independently of the compiler.
 
 [Try it in kind](docs/prototype-demo.md) · [Examples](examples) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/FunnyFoXD/kubiad/releases)
 
@@ -78,6 +78,11 @@ Choose a new or empty directory for `--output` each time. `--module` sets
 the Go module path and internal imports. Kubiad writes both `go.mod` and
 `go.sum`. Go may need to download dependencies on the first build.
 
+**Upgrading an existing operator?** Generate a fresh project from the
+same `.kbi` file and module path. Compare it with the previous project
+before rebuilding and deploying the controller. See the
+[upgrade notes](CHANGELOG.md#upgrading-from-v010).
+
 To see a diagnostic, run the two commands individually. The first should
 exit with status 1 and point to line 20. The second should print `valid`.
 
@@ -100,9 +105,10 @@ flowchart LR
 `check` stops at the validated intermediate representation (IR).
 The [frontend](internal/parser) resolves field and resource names, checks
 types and tracks when values become available and where they come from.
-The [IR validator](internal/ir/validate.go) also checks programs built
-directly in Go. The [generator](internal/generator) enforces the resource
-limits and formats the Go sources before writing the project.
+The [IR validator](internal/ir/validate.go) checks the CRD group, version
+and kind even for programs built directly in Go. During `build`, the
+[generator](internal/generator) enforces the resource limits, rejects
+unsupported characters in string defaults and formats the Go sources.
 
 Fields can be `string`, `int` (32-bit) or `bool`. Each `when` condition must
 be a boolean evaluated during reconciliation. The first matching branch
@@ -142,6 +148,11 @@ with a container port. All three examples accept zero replicas. Scaling
 is driven by `spec.replicas`. The compiler does not generate an autoscaler
 or support arbitrary Go expressions. It checks literal bounds at compile
 time. The API server enforces the generated schema on individual objects.
+
+A field without a `range` can still supply an invalid port. For example,
+if `spec.port` is `0`, the generated controller reports the error before
+creating or updating either child. It only updates an existing Deployment
+or Service if the controller owner reference matches the current instance.
 
 ## Tests
 

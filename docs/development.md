@@ -35,6 +35,26 @@ The CLI also accepts `generate-web-application`, `generate-worker-application`
 and `generate-scalable-web-application` to exercise the reference IR directly.
 Use `build` when testing a change to a `.kbi` file.
 
+## Change the generated controller
+
+Start with [reconciler.go](../internal/generator/reconciler.go). It prepares
+names for the Deployment, its port and the optional Service from validated IR.
+The [Go template](../internal/generator/templates/reconciler.go.tmpl)
+contains the reconciliation loop and the helpers that run in the cluster.
+[expressions.go](../internal/generator/expressions.go) emits Go expressions
+for literals, spec fields and observations.
+[status.go](../internal/generator/status.go) turns the ordered `when`
+branches into Go control flow.
+
+For example, to change how the controller handles an existing Service,
+look for `setChildOwner` in the template. The same guard protects Deployments.
+Add a case to the [lifecycle fixture](../internal/generator/testdata/reconcile-lifecycle_test.go.txt)
+and run it against a freshly generated project with a fake Kubernetes client.
+
+```sh
+go test ./internal/generator -run '^TestGeneratedReconcileLifecycle$' -count=1
+```
+
 ## Update generated projects
 
 The [snapshots](../testdata/codegen) include every generated file. When
@@ -53,11 +73,12 @@ versions, so use the same Go version as CI when updating snapshots.
 
 ## Change operator dependencies
 
-The generator [embeds](https://pkg.go.dev/embed) a module template and
-checksums from [templates](../internal/generator/templates). Only the module
-path varies. All supported resource combinations share the same direct
-dependencies. [go/format](https://pkg.go.dev/go/format) formats the Go
-files in memory before Kubiad creates the output directory.
+The generator [embeds](https://pkg.go.dev/embed) the module files
+[go.mod.tmpl](../internal/generator/templates/go.mod.tmpl) and
+[go.sum](../internal/generator/templates/go.sum). Only the module path
+varies across generated projects. They share the same direct dependencies.
+[go/format](https://pkg.go.dev/go/format) formats the Go files in memory
+before Kubiad creates the output directory.
 
 To update dependencies, generate a fresh web project and make the version
 changes in that project's `go.mod`. Use an empty `generated/deps` directory.
@@ -100,23 +121,33 @@ docker run --rm --network=none -v "$PWD/.github/workflows:/workflows:ro" rhysd/a
 
 The [CLI archives workflow](../.github/workflows/cli-archives.yml) builds
 the compiler for Linux and macOS on amd64 and arm64. It runs on pull
-requests into `main` and on pushes of `v*` tags. Once the workflow is on
-the default branch, you can also [start it manually](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
+requests into `main` and on pushes of `v*` tags. You can also
+[start it manually](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
+Branch builds use `dev`. A tag build takes its version from the tag.
 
-Each archive contains `kubiad` and `LICENSE`. Download the `kubiad-cli-*`
-artifact from the workflow run to get all four archives and `SHA256SUMS`.
-Publishing a GitHub release is a separate step.
-
-A branch build uses `dev`. A build from a `v*` tag uses the tag as its
-version. To check a candidate locally, build the CLI with the same linker
-variable and confirm what it prints.
+To check a candidate locally, use the same linker variable as the
+workflow. Substitute the version you are preparing.
 
 ```sh
-go build -trimpath -ldflags '-X main.version=dev' -o bin/kubiad ./cmd/kubiad
+env CGO_ENABLED=0 go build -trimpath -ldflags '-X main.version=v0.1.1' -o bin/kubiad ./cmd/kubiad
 ./bin/kubiad version
+./bin/kubiad check examples/worker-application.kbi
 ```
 
-After downloading and unpacking the Actions artifact, run
-`shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux
-in the directory containing the archives. Check the version on the target
-platform before attaching the archives to a release.
+## Publish a release
+
+1. Review the [changelog](../CHANGELOG.md) and any instructions for
+   upgrading generated projects. Merge the release branch into `dev`
+   and open a pull request from `dev` to `main`.
+2. Check the [evaluation results](evaluation.md) and the CLI archives
+   job on the pull request. After merging, tag the reviewed commit on
+   `main` and push that tag.
+3. Download the `kubiad-cli-*` artifact from the **tag run**. Unpack it
+   and verify all four archives in the directory containing `SHA256SUMS`.
+   Use `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS`
+   on Linux.
+4. Extract the archive for your platform. It contains `kubiad` and
+   `LICENSE`. Run `./kubiad version` and confirm that it prints the tag.
+5. Create the GitHub release for that tag. Use the matching changelog
+   entry as the release notes and attach the four `.tar.gz` files and
+   `SHA256SUMS`. The workflow only uploads the Actions artifact.

@@ -1,6 +1,46 @@
 # Changelog
 
-## Unreleased
+## v0.1.1
+
+### Generated operators
+
+- A controller now checks the owner's UID before updating an existing
+  Deployment or Service. If the object has no controller or belongs to
+  another instance, the controller returns an error and leaves it alone.
+  This also protects resources left by an earlier instance with the same name.
+- Once Kubernetes marks the primary resource for deletion, the controller
+  stops creating or updating its children.
+- The controller checks for an empty image, negative replicas and ports
+  outside `1..65535` before writing either child. A bad Service port can
+  no longer leave a newly created Deployment behind.
+- Reconciliation preserves injected sidecars and container defaults.
+  Stable resources no longer receive updates just to reset API defaults.
+- Projects without status fields omit the CRD status subresource, printer
+  columns and the RBAC rule for `/status`.
+
+### Compiler and manifests
+
+- `kubiad check` rejects strings used as keywords, invalid UTF-8 and
+  malformed API group, version or kind names. The parser and the IR
+  validator share field and resource name checks.
+- The generator turns names such as `web_api` into `web-api` and shortens
+  long names. It quotes YAML identifiers such as `on` and `yes` and reports
+  string defaults that Kustomize cannot preserve.
+- Sample manifests use `spec: {}` when no fields are required. Required
+  integers in samples respect the declared range.
+
+### Upgrading from v0.1.0
+
+Run `kubiad check` on your source, then run `kubiad build` with the same
+`--module` and a fresh `--output` directory. Review the generated files,
+rebuild the controller image and deploy it with the updated manifests.
+Installing the new CLI alone leaves running controllers unchanged.
+
+If a Deployment or Service already exists under the expected name,
+check its `metadata.ownerReferences`. The entry with `controller: true`
+must have the same `uid` as the current custom resource.
+
+## v0.1.0
 
 ### Compiler
 

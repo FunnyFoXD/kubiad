@@ -186,7 +186,8 @@ func writeReport(directory string, report Report) error {
 	}
 	fmt.Fprintln(&summary, "| Command | Result | Seconds |\n| --- | --- | ---: |")
 	for _, command := range report.Commands {
-		fmt.Fprintf(&summary, "| `%s` | %s | %.3f |\n", strings.Join(command.Args, " "), command.Status, command.Elapsed)
+		commandLine := strings.ReplaceAll(strings.Join(command.Args, " "), "|", `\|`)
+		fmt.Fprintf(&summary, "| `%s` | %s | %.3f |\n", commandLine, command.Status, command.Elapsed)
 	}
 	fmt.Fprintln(&summary, "\nDurations describe this run with existing build caches; they are not performance measurements.")
 	if len(report.Corpus) > 0 {
