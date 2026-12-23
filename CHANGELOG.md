@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add Windows x64 and ARM64 CLI archives. Each ZIP contains `kubiad.exe`
+  and `LICENSE`. Both archives share `SHA256SUMS` with the Linux and macOS
+  builds.
+
 ## v0.1.1
 
 ### Generated operators

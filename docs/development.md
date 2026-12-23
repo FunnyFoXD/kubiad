@@ -120,10 +120,22 @@ docker run --rm --network=none -v "$PWD/.github/workflows:/workflows:ro" rhysd/a
 ## CLI archives
 
 The [CLI archives workflow](../.github/workflows/cli-archives.yml) builds
-the compiler for Linux and macOS on amd64 and arm64. It runs on pull
-requests into `main` and on pushes of `v*` tags. You can also
+the compiler for Linux, macOS and Windows on amd64 and arm64. It runs
+on pull requests into `dev` or `main` and on pushes of `v*` tags. You can also
 [start it manually](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
 Branch builds use `dev`. A tag build takes its version from the tag.
+
+| Platform | Archive name | Files |
+| --- | --- | --- |
+| Linux | `kubiad_<version>_linux_<arch>.tar.gz` | `kubiad`, `LICENSE` |
+| macOS | `kubiad_<version>_darwin_<arch>.tar.gz` | `kubiad`, `LICENSE` |
+| Windows | `kubiad_<version>_windows_<arch>.zip` | `kubiad.exe`, `LICENSE` |
+
+The package job builds all six binaries and writes one `SHA256SUMS` file.
+Two [Windows runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+download that job's artifact. Each verifies its ZIP checksum, extracts
+the CLI, checks its version and generates the worker example.
+The output path contains a space to exercise PowerShell argument handling.
 
 To check a candidate locally, use the same linker variable as the
 workflow. Substitute the version you are preparing.
@@ -139,15 +151,17 @@ env CGO_ENABLED=0 go build -trimpath -ldflags '-X main.version=v0.1.1' -o bin/ku
 1. Review the [changelog](../CHANGELOG.md) and any instructions for
    upgrading generated projects. Merge the release branch into `dev`
    and open a pull request from `dev` to `main`.
-2. Check the [evaluation results](evaluation.md) and the CLI archives
-   job on the pull request. After merging, tag the reviewed commit on
-   `main` and push that tag.
-3. Download the `kubiad-cli-*` artifact from the **tag run**. Unpack it
-   and verify all four archives in the directory containing `SHA256SUMS`.
+2. Check the [evaluation results](evaluation.md), packaging and both
+   Windows jobs on the pull request. After merging, tag the reviewed
+   commit on `main` and push that tag.
+3. Once the **tag run** passes, download its `kubiad-cli-*` artifact.
+   Unpack it and verify all six archives next to `SHA256SUMS`.
    Use `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS`
    on Linux.
-4. Extract the archive for your platform. It contains `kubiad` and
-   `LICENSE`. Run `./kubiad version` and confirm that it prints the tag.
+4. Extract the archive for your platform. Run `./kubiad version` on
+   Linux or macOS, or `.\kubiad.exe version` on Windows, and confirm
+   that it prints the tag.
 5. Create the GitHub release for that tag. Use the matching changelog
-   entry as the release notes and attach the four `.tar.gz` files and
-   `SHA256SUMS`. The workflow only uploads the Actions artifact.
+   entry as the release notes. Attach the four `.tar.gz` files, both
+   `.zip` files and `SHA256SUMS`. The workflow only uploads the Actions
+   artifact.
