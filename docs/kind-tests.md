@@ -83,9 +83,14 @@ restart; they do not simulate every instruction-level crash or stale-cache
 interleaving. The API-level six-implementation comparison remains in
 [integration-tests.md](integration-tests.md).
 
-The complete three-operator suite passed on 15 November 2026 with Go 1.26.1,
-kind v0.31.0, Docker 29.2.1, kubectl v1.34.1, and Kubernetes v1.35.0.
-The ordinary suite and the six-implementation envtest contract also passed.
+## Local verification
+
+All three generated operators passed at
+[`3bfc3cb`](https://github.com/FunnyFoXD/kubiad/commit/3bfc3cb04e43df01c03bf55ec7bd9a56492509ef)
+on 23 December 2026. The test host ran macOS on arm64 with Go 1.26.1,
+kind v0.31.0, Docker 29.2.1 and kubectl v1.34.1. Each cluster used
+`kindest/node:v1.35.0`. The unit suite and all six envtest profiles
+passed on the same clean checkout.
 
 ## Implementation references
 
