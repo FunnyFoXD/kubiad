@@ -1,0 +1,62 @@
+name: CLI archives
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
+      VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.1'
+          cache: false
+      - name: Build and verify CLI archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$VERSION" =~ ^(dev|v[0-9][0-9A-Za-z.+-]*)$ ]]; then
+            echo "Invalid version for CLI archives" >&2
+            exit 1
+          fi
+          stage=$(mktemp -d)
+          dist="$RUNNER_TEMP/kubiad-dist"
+          mkdir "$dist"
+          cp LICENSE "$stage/"
+          host="$(go env GOHOSTOS)_$(go env GOHOSTARCH)"
+          for os in linux darwin; do
+            for arch in amd64 arm64; do
+              GOOS="$os" GOARCH="$arch" go build -trimpath \
+                -ldflags "-X main.version=$VERSION" -o "$stage/kubiad" ./cmd/kubiad
+              if [[ "${os}_${arch}" == "$host" ]]; then
+                test "$("$stage/kubiad" version)" = "kubiad $VERSION"
+                "$stage/kubiad" check examples/worker-application.kbi
+              fi
+              tar -czf "$dist/kubiad_${VERSION}_${os}_${arch}.tar.gz" -C "$stage" kubiad LICENSE
+            done
+          done
+          cd "$dist"
+          sha256sum *.tar.gz > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - name: Upload CLI archives and checksums
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: kubiad-cli-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/kubiad-dist/
+          if-no-files-found: error
+          retention-days: 30
